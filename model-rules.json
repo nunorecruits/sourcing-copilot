@@ -1,0 +1,33 @@
+{
+  "updated": "2026-12-28",
+  "providers": {
+    "gemini": {
+      "families": ["gemini"],
+      "auto": ["flash"],
+      "fallback": "gemini-3.8-flash",
+      "minVersion": 2,
+      "exclude": ["preview", "exp", "image", "tts", "audio", "live", "embedding", "robotics", "computer", "customtools", "transcribe", "translate", "cyber"]
+    },
+    "openai": {
+      "families": ["gpt"],
+      "auto": ["luna", "mini"],
+      "fallback": "gpt-6-luna",
+      "minVersion": 5,
+      "exclude": ["preview", "image", "tts", "audio", "live", "realtime", "transcribe", "translate", "search", "codex", "chat", "instruct", "cyber", "pro"]
+    },
+    "anthropic": {
+      "families": ["claude"],
+      "auto": ["haiku"],
+      "fallback": "claude-haiku-5-5",
+      "minVersion": 4,
+      "exclude": ["preview"]
+    },
+    "mistral": {
+      "families": ["mistral", "magistral", "ministral"],
+      "auto": ["medium"],
+      "fallback": "mistral-medium-latest",
+      "minVersion": 0,
+      "exclude": ["ocr", "embed", "moderation"]
+    }
+  }
+}
