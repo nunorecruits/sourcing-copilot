@@ -1,6 +1,6 @@
 # Privacy Policy — Sourcing Copilot
 
-**Last updated: June 2026**
+**Last updated: December 2026**
 
 ---
 
@@ -51,6 +51,10 @@ This data is sent directly to the AI provider's API. It is subject to that provi
 - OpenAI: https://openai.com/privacy
 - Anthropic: https://www.anthropic.com/legal/privacy
 - Mistral: https://mistral.ai/terms#privacy-policy
+
+The extension also asks your chosen provider for the list of models your API key can use, about once a day and when you enter a key. That request contains only your API key and no candidate data.
+
+About once a day, the extension also downloads a small public file of AI model names from the Sourcing Copilot repository on GitHub (raw.githubusercontent.com). The request sends no API key, candidate data or settings. As with any web request, GitHub can see your IP address.
 
 The developer of Sourcing Copilot does not receive, intercept or have access to this data.
 

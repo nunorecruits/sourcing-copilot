@@ -1,28 +1,28 @@
 # Sourcing Copilot — Chrome Extension
 
-**AI-assisted profile scoring, GitHub technical analysis, shortlist building, and outreach. All inside your browser.**
+**AI-assisted profile assessment, GitHub technical analysis, shortlist building, and outreach. All inside your browser.**
 
 [![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-Install-teal)](https://chromewebstore.google.com/detail/ffgaljblcpgcamndlegkbbbebnhkjini)
-![Version](https://img.shields.io/badge/version-3.0.8-blue)
+![Version](https://img.shields.io/badge/version-3.2.0-blue)
 
 ---
 
 ## What it does
 
-Sourcing Copilot is a Chrome side panel extension for recruiters. Open any LinkedIn or GitHub profile and get a structured candidate assessment in seconds — scored against your own ICP criteria with weighted dimensions, strengths, gaps, red flags, and a recommendation.
+Sourcing Copilot is a Chrome side panel extension for recruiters. Open any LinkedIn or GitHub profile and get a structured candidate assessment in seconds — assessed against your own ICP criteria with weighted dimensions, strengths, gaps, red flags, and a recommendation.
 
 **Core features:**
 
-- **ICP scoring** — define role-specific dimensions with custom weights. Every score is explained with evidence directly from the profile.
-- **LinkedIn PDF scoring** — upload a LinkedIn profile PDF for a complete assessment, including full work history with no character truncation.
+- **ICP assessment** — define role-specific criteria with custom weights. Each candidate gets a Strong, Potential or Weak fit label, and every criterion is explained with evidence directly from the profile.
+- **LinkedIn PDF assessment** — upload a LinkedIn profile PDF for a complete assessment, including full work history with no character truncation.
 - **GitHub Technical Analysis** — scan any GitHub profile for language breakdown (by byte count across all public repos), notable projects, technical summary, outreach hook, and a Suitability Fit Signal against your active role.
 - **JD upload** — upload a job description PDF to automatically extract role name, ICP criteria, and weighted dimensions in one pass.
 - **Outreach drafting** — generate personalised connection requests and InMails anchored to the most ICP-relevant evidence from the scorecard. Mirrors your tone sample.
-- **TL;DR recommendation** — a one-line, copy-ready summary of the scoring verdict surfaced at the top of every result.
+- **TL;DR recommendation** — a one-line, copy-ready summary of the assessment surfaced at the top of every result.
 - **Company analysis** — scan employers from a profile and analyse each one for ICP fit, size, stage, and industry, with confirmed tech stack and customer industries called out as chips.
-- **Candidate shortlist** — save and compare scored candidates by role. Filter by source (LinkedIn / GitHub). Export to CSV.
+- **Candidate shortlist** — save and compare assessed candidates by role. Filter by source (LinkedIn / GitHub). Export to CSV.
 - **Worth Exploring** — contextual signals flagged separately from confirmed evidence, so you know what to probe in a screening call.
-- **Works with Gemini, OpenAI, Anthropic, and Mistral** — bring your own API key.
+- **Works with Gemini, OpenAI, Anthropic, and Mistral** — bring your own API key. The model list comes from your provider, so new models appear without an extension update.
 
 ---
 
@@ -51,7 +51,9 @@ Or load unpacked from source — see [Development setup](#development-setup) bel
 **Mistral (free Experiment plan or paid Scale plan):**
 1. Go to [console.mistral.ai/api-keys](https://console.mistral.ai/api-keys)
 2. Create a new API key. New keys can take a few minutes to activate
-3. The free plan is limited to ~1 request/second. Check its data terms before scoring real candidate profiles
+3. The free plan is limited to ~1 request/second. Check its data terms before assessing real candidate profiles
+
+**Choosing a model:** Settings → **Model** lists the models your key can use. **Auto (recommended)** uses the newest stable model in the provider's fast, low-cost tier (Gemini Flash, OpenAI Luna or mini, Claude Haiku, Mistral Medium). Pick a specific model if you want consistent results or a fixed price.
 
 ### 3. Configure your first role
 
@@ -64,7 +66,7 @@ Or load unpacked from source — see [Development setup](#development-setup) bel
    - **ICP criteria**: paste your job description or describe what good looks like
    - **What makes this role compelling**: 2-3 sentences — used in outreach
    - **Direct competitors**: comma-separated list
-   - **Dimensions**: add weighted scoring dimensions
+   - **Role criteria**: add weighted criteria
 5. Click **Save**
 
 **Option B — JD upload (recommended):**
@@ -73,15 +75,15 @@ Or load unpacked from source — see [Development setup](#development-setup) bel
 3. Role name, ICP criteria, and dimensions are extracted and pre-filled automatically
 4. Review, adjust if needed, and click **Save**
 
-### 4. Score a LinkedIn profile
+### 4. Scan a LinkedIn profile
 1. Open any LinkedIn profile
-2. Click **Score Full Profile** for a quick assessment from the live page
+2. Click **Scan profile** for a quick assessment from the live page
 3. Or download the LinkedIn PDF and drag it into the **Option 2** drop zone
 4. Results appear in the **Results** tab
 
 ### 5. Analyse a GitHub profile
 1. Open any GitHub user profile (e.g. `github.com/username`)
-2. Click the **GitHub** tab in the side panel
+2. The **Scan** tab switches to GitHub mode automatically
 3. First time: complete the one-time token setup (see below)
 4. Click **⌥ Scan GitHub Profile**
 5. Results include: language breakdown, notable projects, technical summary, outreach hook, and Suitability Fit Signal (if an active role is set)
@@ -96,13 +98,13 @@ GitHub limits unauthenticated API requests to 60/hour (~2-3 profiles). A free Pe
 1. Go to [github.com/settings/tokens/new](https://github.com/settings/tokens/new)
 2. Click **Generate new token (classic)** — leave every scope box **unticked**, then click **Generate token**
 3. Copy the token shown on screen **(it only appears once)**
-4. Open the **Settings** tab in the side panel, paste it into the **GitHub Token** field, and click **Save**
+4. Open **Settings** (⚙ in the header), paste it into the **GitHub token** field, and click **Save settings**
 
 Your token is stored locally in your browser only. It is never sent anywhere except GitHub's API.
 
 ---
 
-## Scoring options
+## Assessment options
 
 | Option | How it works | Best for |
 |---|---|---|
@@ -133,13 +135,13 @@ Each section has a **Copy** button. **Copy All** produces a single formatted blo
 
 - **Strengths** — confirmed evidence only. Things the candidate has explicitly stated.
 - **Gaps** — ICP requirements not evidenced in the profile.
-- **Worth Exploring** — contextual signals from employer background that suggest possible relevance but are not confirmed. Flagged as questions to probe, never scored as confirmed evidence.
+- **Worth Exploring** — contextual signals from employer background that suggest possible relevance but are not confirmed. Flagged as questions to probe, never counted as confirmed evidence.
 
 ---
 
 ## Outreach generation
 
-After scoring, go to the **Results** tab and scroll to **Draft Outreach**. Select Connection Request or InMail, then click **Generate**.
+After assessing a candidate, go to the **Results** tab and scroll to **Draft Outreach**. Select Connection Request or InMail, then click **Generate**.
 
 - **Connection request:** target 150–200 characters, max 280
 - **InMail:** target 500–800 characters, max 1,300
@@ -152,10 +154,10 @@ After scoring, go to the **Results** tab and scroll to **Draft Outreach**. Selec
 
 ## Shortlist and compare
 
-Scored candidates (LinkedIn and GitHub) are saved to the **Shortlist** tab, grouped by role. You can:
+Assessed candidates (LinkedIn and GitHub) are saved to **Saved → Shortlist**, grouped by role. You can:
 
 - Filter by source: **All / LinkedIn / GitHub**
-- Compare candidates ranked by score
+- Compare candidates ordered by fit (Strong, then Potential, then Weak)
 - Expand each candidate to see dimensions, strengths, gaps, and notes
 - Export any role's shortlist as a CSV
 
@@ -186,7 +188,43 @@ No build step required — pure HTML, CSS, and vanilla JS.
 
 ---
 
+## Updating model names
+
+Edit [`model-rules.json`](model-rules.json) when a provider renames a tier. Users get the change within a day, with no Chrome Web Store upload.
+
+- `auto`: the tier names Auto follows. If OpenAI renames Luna, add the new name to this list and keep the old one
+- `fallback`: the model used if the provider's list can't be loaded. It must belong to one of the `auto` tiers
+- `exclude`: words that mark models which aren't for text, such as `image` or `audio`
+- `updated`: today's date. A file dated earlier than the one in the installed extension is ignored
+
+New versions (such as 3.8 to 3.9) need no edit. Every change is checked on GitHub, and the extension ignores a file that isn't valid. Keep the file name, location and branch as they are, because installed extensions read it from there.
+
+---
+
 ## Changelog
+
+### v3.2.0
+- **Model picker** — Settings lists the models your API key can use, straight from the provider, refreshed daily. Auto picks the newest fast, low-cost model
+- **Fix: Gemini for new users** — the extension no longer depends on Gemini 2.5 Flash, which Google has closed to new users
+- **Model rules live on GitHub** — `model-rules.json` says which tier Auto follows. The extension reads it once a day, so a provider renaming a tier no longer needs a new version
+- **Retired models no longer break scans** — the extension switches to a working model and tells you if it replaced one you chose
+- **Newer models supported** — settings that newer models reject are left out automatically
+- **Each assessment shows the model that produced it**
+
+### v3.1.1
+- **Scan companies is back on the Scan tab** — find a candidate's employers without running an assessment first. They open in the Companies card on Results, ready to analyse
+- **Fix: company scans on a new profile** no longer mix with the previous candidate's companies or assessment
+
+### v3.1.0
+- **No more numeric scores** — each candidate and each role criterion now shows a Strong, Potential or Weak label instead of a number out of 100. The evidence, strengths, gaps and worth-exploring sections are unchanged. The CSV shows labels too
+- **Simpler layout** — three tabs: Scan · Results · Saved. GitHub analysis lives inside Scan and appears on GitHub profile pages. Settings opens from ⚙
+- **Role switcher** — pick the role to assess against from the bar at the top, or create a new one, without opening Settings
+- **Scan is one action** — Scan profile, or drop a LinkedIn PDF for the full work history
+- **Everything about a candidate in Results** — assessment, company analysis, outreach and notes. Companies and notes are saved with the candidate and come back when you reopen them from Saved. The Shortlist CSV gains a Companies column
+- **Cleaner Settings** — a Setup section (AI provider and key, your details, GitHub token, tone sample) with one Save settings button that confirms when saved and flags unsaved changes, then Roles
+- **Fix: candidate names** — LinkedIn's unread count ("(1) Jane Doe"), pronouns, emojis and credentials are stripped, so outreach greets "Hi Jane". Names saved by earlier versions are cleaned too
+- **Fix: notes typed after an assessment** are now kept and shown when you return to the candidate
+- **Fix: role bar styling** — a stray character in the stylesheet stopped it rendering
 
 ### v3.0.8
 - **Clearer assessment disclaimers** — GitHub and LinkedIn results now share one consistent notice: AI-assisted assessment, the data source it is based on, and that human review and further assessment are required before making decisions

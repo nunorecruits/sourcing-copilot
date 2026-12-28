@@ -22,11 +22,38 @@ let autoScanTimer = null;
 let lastAutoScan = 0;
 let confirmResolver = null;
 
-const MODEL_SCORE = 'gemini-2.5-flash';  // GA-stable until Oct 2026 — scoring, extraction, company analysis
-const MODEL_WRITE = 'gemini-2.5-flash';          // GA-stable until Oct 2026 — outreach generation, dimension generation
 const AUTO_SCAN_COOLDOWN = 10000;
 const OUTREACH_LIMITS = { connection: 280, inmail_body: 1300 };
 const OUTREACH_TARGETS = { connection: 180, inmail_body: 900 };
+
+// Candidate names come from page titles, profile headers and PDFs, which carry extras: LinkedIn's
+// unread count "(1) ", " | LinkedIn", pronouns "(She/Her)", emojis, and credentials ", MBA".
+// Everything that displays or greets a candidate goes through these two helpers.
+function cleanCandidateName(raw) {
+  let n = String(raw || '');
+  n = n.replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\u{FE0F}\u{200D}\u{20E3}]/gu, ' ');
+  n = n.replace(/^\s*\(\d+\+?\)\s*/, '');                           // "(1) Nuno Lopes"
+  n = n.split(/\s+[|·•]\s+|\s+[-–—]\s+LinkedIn/i)[0];                 // "Nuno Lopes | LinkedIn"
+  n = n.replace(/\((?:he|she|they|him|her|them|his|hers|theirs)\b[^)]*\)/gi, ' '); // "(He/Him)"
+  n = n.replace(/,\s*(?:[A-Z][A-Za-z]*[A-Z]|PhD|MSc|BSc|MA|BA|MEng|BEng|Assoc\b|Chartered\b)[\s\S]*$/, ''); // ", MBA", ", Assoc CIPD"
+  n = n.replace(/\s*\([^)]*\)\s*$/, '');                                 // "(Hiring)", "(Open to work)"
+  n = n.replace(/\s+/g, ' ').replace(/^[\s,.;:\-–—]+|[\s,;:\-–—]+$/g, '').trim();
+  // "JANE DOE" -> "Jane Doe"
+  if (n.length > 3 && n === n.toUpperCase() && /[A-Z]/.test(n)) {
+    n = n.toLowerCase().replace(/(^|[\s\-'])(\p{L})/gu, (m, p1, p2) => p1 + p2.toUpperCase());
+  }
+  return n;
+}
+
+function getFirstName(raw) {
+  const n = cleanCandidateName(raw).replace(/^(?:dr|mr|mrs|ms|miss|mx|prof)\.?\s+/i, '');
+  return n.split(' ')[0] || '';
+}
+
+// The assessment is shown as a label only. The figure behind it stays internal, to keep labels
+// consistent and to order the Shortlist within each label.
+function tierLabel(n) { return n >= 70 ? 'Strong' : n >= 45 ? 'Potential' : 'Weak'; }
+function tierClassOf(n) { return n >= 70 ? 'high' : n >= 45 ? 'medium' : 'low'; }
 
 function getSourceTagLabel(source) {
   if (source === 'pdf') return 'LinkedInPDFScan';
@@ -60,17 +87,41 @@ document.addEventListener('DOMContentLoaded', async () => {
   await loadFromStorage();
   renderUI();
   setupEventListeners();
+  renderModelSelect();
+  refreshModelRules().then(() => loadModelsForSettings());
   initConfirmDialog();
   autoScanCurrentTab();
-  // Initialise GitHub tab state on panel open
+  // Initialise Scan mode (LinkedIn or GitHub) and GitHub state on panel open
   chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => {
+    setScanMode(t?.url);
     showGitHubTabState(t?.url);
   });
+  // GitHub and LinkedIn change pages without a full reload, so follow URL changes on the active tab
+  if (chrome.tabs.onUpdated) {
+    chrome.tabs.onUpdated.addListener(function(tabId, info, tab) {
+      if (!info.url || !tab || !tab.active) return;
+      chrome.windows.getCurrent().then(function(w) {
+        if (tab.windowId !== w.id) return;
+        setScanMode(info.url);
+        showGitHubTabState(info.url);
+      }).catch(function() { setScanMode(info.url); showGitHubTabState(info.url); });
+    });
+  }
+  // Switching browser tabs doesn't reload the page, so update the Scan mode here too
+  if (chrome.tabs.onActivated) {
+    chrome.tabs.onActivated.addListener(function(info) {
+      chrome.tabs.get(info.tabId).then(function(t) {
+        setScanMode(t?.url);
+        showGitHubTabState(t?.url);
+      }).catch(function() {});
+    });
+  }
 });
 
 async function loadFromStorage() {
   return new Promise(resolve => {
-    chrome.storage.local.get(['apiKey', 'aiProvider', 'githubToken', 'roles', 'activeRoleId', 'history', 'toneSample', 'recruiterRoleTitle', 'recruiterCompanyName'], (data) => {
+    chrome.storage.local.get(['apiKey', 'aiProvider', 'githubToken', 'roles', 'activeRoleId', 'history', 'toneSample', 'recruiterRoleTitle', 'recruiterCompanyName', 'modelState', 'modelRules'], async (data) => {
+      await loadModelRules(data.modelRules);
       if (data.apiKey) document.getElementById('apiKeyInput').value = data.apiKey;
       if (data.githubToken) {
         githubToken = data.githubToken;
@@ -82,6 +133,7 @@ async function loadFromStorage() {
         document.getElementById('providerSelect').value = data.aiProvider;
         updateApiKeyPlaceholder(data.aiProvider);
       }
+      if (data.modelState) modelState = { ...modelState, ...data.modelState };
       if (data.toneSample) {
         toneSample = data.toneSample;
         var tsEl = document.getElementById('toneSampleInput');
@@ -99,7 +151,8 @@ async function loadFromStorage() {
       }
       roles = data.roles || [];
       activeRoleId = data.activeRoleId || null;
-      sessionHistory = data.history || [];
+      // Clean names saved by earlier versions, e.g. "(1) Jane Doe"
+      sessionHistory = (data.history || []).map(function(h) { return Object.assign({}, h, { name: cleanCandidateName(h.name) || h.name }); });
       updateSettingsConfirmationUI(data.apiKey || '', data.recruiterRoleTitle || '', data.recruiterCompanyName || '');
       resolve();
     });
@@ -125,8 +178,14 @@ function setupEventListeners() {
     tab.addEventListener('click', function() { switchTab(tab.dataset.tab); });
   });
   wire('settingsTabBtn', 'click', function() { switchTab('settings'); });
-  wire('githubGoToSettingsBtn', 'click', function() { switchTab('settings'); });
+  // Open Settings with the token field ready to paste into
+  wire('githubGoToSettingsBtn', 'click', function() {
+    switchTab('settings');
+    const input = document.getElementById('githubTokenInput');
+    if (input) { input.scrollIntoView({ block: 'center' }); input.focus(); }
+  });
   wire('scanBtn', 'click', scanCompanies);
+  wire('scanCompaniesBtn', 'click', scanCompanies);
   wire('scoreProfileBtn', 'click', scoreProfile);
   wire('pdfInput', 'change', handlePdfUpload);
   setupPdfDropzone();
@@ -138,20 +197,25 @@ function setupEventListeners() {
   wire('addManualBtn', 'click', addManual);
   wire('manualInput', 'keydown', function(e) { if (e.key === 'Enter') addManual(); });
   wire('notesArea', 'input', function() { clearTimeout(notesTimer); notesTimer = setTimeout(saveNotes, 800); });
+  // Settings save with the Save button; edits show as unsaved until then
   wire('saveSettingsBtn', 'click', saveSettings);
-  wire('saveApiKeyBtn', 'click', saveSettings);
-  wire('apiKeyInput', 'input', function() {
-    var note = document.getElementById('apiKeySavedNote');
-    if (note) { note.textContent = '⚠ Save your API key before completing other settings.'; note.style.color = '#ef4444'; }
+  ['apiKeyInput', 'recruiterRoleTitleInput', 'recruiterCompanyNameInput', 'githubTokenInput', 'toneSampleInput'].forEach(function(id) {
+    wire(id, 'input', markSettingsUnsaved);
   });
-  wire('recruiterRoleTitleInput', 'input', resetRecruiterDetailsNote);
-  wire('recruiterCompanyNameInput', 'input', resetRecruiterDetailsNote);
   wire('providerSelect', 'change', function(e) {
     updateApiKeyPlaceholder(e.target.value);
+    // A key belongs to one provider, so switching clears it
     document.getElementById('apiKeyInput').value = '';
-    var note = document.getElementById('apiKeySavedNote');
-    if (note) { note.textContent = '⚠ Save your API key before completing other settings.'; note.style.color = '#ef4444'; }
+    renderModelSelect();
+    loadModelsForSettings();
+    markSettingsUnsaved();
   });
+  wire('apiKeyInput', 'change', function() {
+    // A different key may have access to different models
+    delete modelState.unavailable[document.getElementById('providerSelect').value];
+    loadModelsForSettings(true);
+  });
+  wire('modelSelect', 'change', markSettingsUnsaved);
   wire('saveRoleBtn', 'click', saveRole);
   wire('generateDimsBtn', 'click', generateDimensions);
   wire('generateOutreachBtn', 'click', generateOutreach);
@@ -159,6 +223,9 @@ function setupEventListeners() {
   wire('outreachBody', 'input', updateOutreachCharCount);
   wire('outreachFeedbackBtn', 'click', reviseOutreach);
   wire('downloadAllCsvBtn', 'click', function() { downloadHistoryCsv(); });
+  document.querySelectorAll('.history-switch-btn').forEach(function(b) {
+    b.addEventListener('click', function() { showSavedSection(b.dataset.section); });
+  });
 
   // Source filter pills
   function setupFilterBar(barId, getFilter, setFilter, renderFn) {
@@ -202,16 +269,14 @@ function setupEventListeners() {
   chrome.runtime.onMessage.addListener(function(msg) {
     if (msg.action === 'linkedinProfileLoaded') {
       const isGitHub = msg.url && /https:\/\/github\.com\/[^/]+\/?([?#].*)?$/.test(msg.url);
+      setScanMode(msg.url);
       if (isGitHub) {
         githubData = null;
         const scanBtn = document.getElementById('githubScanBtn');
         if (scanBtn) scanBtn.textContent = '⌥ Scan GitHub Profile';
-        const activeTab = document.querySelector('.tab.active');
-        if (activeTab && activeTab.dataset.tab === 'github' && githubToken) {
-          runGitHubAnalysis();
-        } else {
-          showGitHubTabState(msg.url);
-        }
+        // GitHub now sits inside Scan, which is open by default, so wait for a click rather than
+        // spending AI credit on every GitHub page visited
+        showGitHubTabState(msg.url);
       } else {
         githubData = null;
         showGitHubTabState(null);
@@ -221,10 +286,10 @@ function setupEventListeners() {
     }
   });
 
-  // Auto-scan GitHub when switching to GitHub tab
+  // Refresh GitHub state when opening the Scan tab (GitHub now lives inside Scan)
   document.querySelectorAll('.tab').forEach(tab => {
     tab.addEventListener('click', function() {
-      if (tab.dataset.tab === 'github') {
+      if (tab.dataset.tab === 'scan') {
         chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => {
           showGitHubTabState(t?.url);
         });
@@ -341,7 +406,7 @@ async function autoScanCurrentTab(manual = false) {
 
     const autoSource = pageData.isGitHub ? 'github' : 'linkedin';
     currentCandidate = {
-      name: pageData.candidateName || extractNameFromTitle(pageData.pageTitle) || 'Unknown Candidate',
+      name: cleanCandidateName(pageData.candidateName || extractNameFromTitle(pageData.pageTitle)) || 'Unknown Candidate',
       url: pageData.url || tab.url,
       pageText: pageData.pageText,
       source: autoSource
@@ -354,8 +419,7 @@ async function autoScanCurrentTab(manual = false) {
     companies.clear();
     results = [];
     candidateScore = null;
-    document.getElementById('notesArea').value = '';
-    document.getElementById('notesSaved').textContent = '';
+    loadNotesForCurrentCandidate();
     renderCompanyTags();
     renderResults();
     updateAnalyseSection();
@@ -385,241 +449,422 @@ function extractNameFromTitle(title) {
   return match ? match[1].trim() : '';
 }
 
-// --- Gemini API ---
-async function callAI(apiKey, prompt, temperature = 0.2, model = MODEL_SCORE) {
-  if (aiProvider === 'openai') return callOpenAI(apiKey, prompt, temperature);
-  if (aiProvider === 'anthropic') return callAnthropic(apiKey, prompt, temperature);
-  if (aiProvider === 'mistral') return callMistral(apiKey, prompt, temperature);
-  return callGemini(apiKey, prompt, temperature, model);
+// --- AI models ---
+// The list comes from the provider, using the recruiter's own key. Which names count as text models,
+// and which tier "auto" follows, comes from model-rules.json. That file ships with the extension and
+// is refreshed daily from GitHub, so a provider renaming a tier doesn't need an extension update.
+// It holds names only: every address, request and decision stays in this file.
+const AI_PROVIDERS = { gemini: { name: 'Gemini' }, openai: { name: 'OpenAI' }, anthropic: { name: 'Anthropic' }, mistral: { name: 'Mistral' } };
+const MODEL_RULES_URL = 'https://raw.githubusercontent.com/nunorecruits/sourcing-copilot/main/model-rules.json';
+let modelRules = null;
+let bundledRules = null;
+let modelRulesCheckedAt = 0;
+
+// model-rules:shared:start (also run by tools/check-model-rules.mjs on GitHub)
+// 'gpt-6-luna' -> 'luna'; 'claude-haiku-4-5-20251001' -> 'haiku'; 'gemini-3.5-flash-lite' -> 'flash-lite'
+function modelTier(id, families) {
+  const family = families.find(f => id.startsWith(f + '-'));
+  if (!family) return '';
+  return id.slice(family.length + 1).split('-').filter(w => w !== 'latest' && !/^\d+(\.\d+)?$/.test(w)).join('-');
 }
 
-async function callGemini(apiKey, prompt, temperature = 0.2, model = MODEL_SCORE) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature,
-        maxOutputTokens: 8000,
-        ...(model === MODEL_SCORE ? { thinkingConfig: { thinkingBudget: 0 } } : {})
+// Returns what is wrong with a rules file, or '' if it is safe to use
+function modelRulesProblem(rules) {
+  const isNames = (list, min) => Array.isArray(list) && list.length >= min && list.length <= 40
+    && list.every(w => typeof w === 'string' && /^[a-z][a-z0-9-]{1,29}$/.test(w));
+  if (!rules || typeof rules !== 'object' || !rules.providers || typeof rules.providers !== 'object') return 'providers is missing';
+  if (typeof rules.updated !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(rules.updated) || isNaN(Date.parse(rules.updated))) return 'updated must be a date like 2026-12-28';
+  for (const id of ['gemini', 'openai', 'anthropic', 'mistral']) {
+    const p = rules.providers[id];
+    if (!p || typeof p !== 'object') return `${id} is missing`;
+    if (!isNames(p.families, 1)) return `${id}: families must be a list of lower-case names`;
+    if (!isNames(p.auto, 1)) return `${id}: auto must be a list of lower-case names`;
+    if (!isNames(p.exclude, 0)) return `${id}: exclude must be a list of lower-case names`;
+    if (typeof p.minVersion !== 'number' || p.minVersion < 0 || p.minVersion > 99) return `${id}: minVersion must be a number`;
+    if (typeof p.fallback !== 'string' || !/^[a-z0-9][a-z0-9.-]{2,59}$/.test(p.fallback)) return `${id}: fallback must be a model ID`;
+    if (!p.auto.includes(modelTier(p.fallback, p.families))) return `${id}: fallback must belong to one of the auto tiers`;
+    if (modelTier(p.fallback, p.families).split('-').some(w => p.exclude.includes(w))) return `${id}: fallback is excluded by its own rules`;
+  }
+  return '';
+}
+// model-rules:shared:end
+
+async function loadModelRules(saved) {
+  bundledRules = await (await fetch(chrome.runtime.getURL('model-rules.json'))).json();
+  modelRules = bundledRules;
+  if (saved && !modelRulesProblem(saved.rules) && saved.rules.updated >= bundledRules.updated) {
+    modelRules = saved.rules;
+    modelRulesCheckedAt = saved.at || 0;
+  }
+}
+
+// Checks GitHub once a day. Anything wrong (offline, moved, bad edit) leaves the current rules in place.
+async function refreshModelRules() {
+  if (Date.now() - modelRulesCheckedAt < MODEL_LIST_MAX_AGE) return;
+  modelRulesCheckedAt = Date.now();
+  try {
+    const res = await fetch(MODEL_RULES_URL, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error('Status ' + res.status);
+    const text = await res.text();
+    if (text.length > 20000) throw new Error('File too large');
+    const rules = JSON.parse(text);
+    const problem = modelRulesProblem(rules);
+    if (problem) throw new Error(problem);
+    if (rules.updated >= bundledRules.updated) {
+      if (JSON.stringify(rules) !== JSON.stringify(modelRules)) {
+        modelRules = rules;
+        // Saved lists were filtered with the old rules, so fetch them again
+        Object.values(modelState.lists).forEach(l => { l.at = 0; });
+        saveModelState();
       }
-    })
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    if (res.status === 429) {
-      throw new Error('Free tier rate limit reached. Enable billing at aistudio.google.com to continue — costs ~£2-3/month for normal use.');
     }
-    throw new Error(`Gemini API ${res.status}: ${err.error?.message || JSON.stringify(err)}`);
+  } catch (e) {
+    console.info('Model rules not refreshed, keeping the current ones:', e.message);
   }
-  const data = await res.json();
-  const parts = data.candidates?.flatMap(c => c.content?.parts || []) || [];
-  return parts.filter(p => p.text && !p.thought).map(p => p.text).join('');
+  chrome.storage.local.set({ modelRules: { rules: modelRules, at: modelRulesCheckedAt } });
 }
 
-
-async function callGeminiWithParts(apiKey, parts, maxOutputTokens, temperature = 0.2, model = MODEL_WRITE) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify({
-      contents: [{ parts }],
-      generationConfig: { temperature, maxOutputTokens: maxOutputTokens || 8000 }
-    })
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    if (res.status === 429) {
-      throw new Error('Gemini rate limit reached. Paid tiers work best for PDF analysis.');
-    }
-    throw new Error(`Gemini API ${res.status}: ${err.error?.message || JSON.stringify(err)}`);
-  }
-  const data = await res.json();
-  const outParts = data.candidates?.flatMap(c => c.content?.parts || []) || [];
-  return outParts.filter(p => p.text && !p.thought).map(p => p.text).join('');
+function isSelectableModel(provider, id) {
+  const r = modelRules.providers[provider];
+  const tier = modelTier(id, r.families);
+  if (!r.families.some(f => id.startsWith(f + '-')) || modelVersion(id)[0] < r.minVersion) return false;
+  if (tier.split('-').some(w => r.exclude.includes(w))) return false;
+  // Mistral's "-latest" names are the stable ones; elsewhere skip aliases and dated duplicates
+  if (provider === 'mistral') return id.endsWith('-latest');
+  if (id.endsWith('-latest')) return false;
+  return provider === 'anthropic' || !/-\d{3,}(-|$)|-\d{2}-\d{2,4}$/.test(id);
 }
 
-async function callAnthropic(apiKey, prompt, temperature = 0.2) {
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true'
-    },
-    body: JSON.stringify({
-      model: 'claude-haiku-4-5',
-      max_tokens: 8000,
-      system: 'You are an expert recruiter assistant. Follow all instructions precisely. Return only valid JSON when asked — no markdown, no code fences, no explanation.',
-      messages: [{ role: 'user', content: prompt }],
-      temperature
-    })
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(`Anthropic API ${res.status}: ${err.error?.message || JSON.stringify(err)}`);
+const MODEL_LIST_MAX_AGE = 24 * 60 * 60 * 1000;
+const MODEL_RETRY_AFTER = 7 * 24 * 60 * 60 * 1000;
+const RECRUITER_SYSTEM_PROMPT = 'You are an expert recruiter assistant. Follow all instructions precisely. Return only valid JSON when asked — no markdown, no code fences, no explanation.';
+
+// Saved as one record: choice per provider, last fetched lists, models that stopped working,
+// and request settings each model has rejected
+let modelState = { choice: {}, lists: {}, unavailable: {}, rejected: {} };
+let modelListRequests = {};
+let lastModelUsed = '';
+
+function saveModelState() { chrome.storage.local.set({ modelState }); }
+
+// 'gemini-3.8-flash' -> [3, 8]; 'claude-haiku-4-5-20251001' -> [4, 5]
+function modelVersion(id) {
+  const m = String(id).match(/-(\d{1,2})(?:[.-](\d{1,2}))?(?!\d)/);
+  return m ? [Number(m[1]), Number(m[2] || 0)] : [0, 0];
+}
+function newestFirst(a, b) {
+  const x = modelVersion(a.id), y = modelVersion(b.id);
+  return (y[0] - x[0]) || (y[1] - x[1]) || a.id.localeCompare(b.id);
+}
+function versionAtLeast(id, major, minor) {
+  const v = modelVersion(id);
+  return v[0] > major || (v[0] === major && v[1] >= minor);
+}
+
+function modelLabel(provider, id) {
+  const known = (modelState.lists[provider]?.models || []).find(m => m.id === id);
+  if (known && known.name) return known.name;
+  return String(id).replace(/-\d{8}$/, '').replace(/(\d)-(\d)/g, '$1.$2').split('-')
+    .map(w => w === 'gpt' ? 'GPT' : w.charAt(0).toUpperCase() + w.slice(1)).join(' ').replace(/^GPT /, 'GPT-').replace(/ Latest$/, ' (latest)');
+}
+
+async function fetchModelList(provider, apiKey) {
+  const get = async (url, headers) => {
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error(`Model list ${res.status}`);
+    return res.json();
+  };
+  let models;
+  if (provider === 'gemini') {
+    const data = await get('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', { 'x-goog-api-key': apiKey });
+    models = (data.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+      .map(m => ({ id: m.name.replace(/^models\//, ''), name: m.displayName }));
+  } else if (provider === 'anthropic') {
+    const data = await get('https://api.anthropic.com/v1/models?limit=1000', { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' });
+    models = (data.data || []).map(m => ({ id: m.id, name: m.display_name }));
+  } else {
+    const host = provider === 'openai' ? 'https://api.openai.com' : 'https://api.mistral.ai';
+    const data = await get(`${host}/v1/models`, { 'Authorization': `Bearer ${apiKey}` });
+    models = (data.data || []).map(m => ({ id: m.id, name: '' }));
   }
-  const data = await res.json();
-  return data.content?.filter(b => b.type === 'text').map(b => b.text).join('') || '';
+  const seen = new Set();
+  return models.filter(m => isSelectableModel(provider, m.id) && !seen.has(m.id) && seen.add(m.id))
+    .sort(newestFirst).slice(0, 15);
+}
+
+// Lists refresh once a day, and whenever a key is entered. A failure keeps the last good list.
+function refreshModelList(provider, apiKey, force) {
+  const cached = modelState.lists[provider];
+  if (!apiKey || (!force && cached && Date.now() - cached.at < MODEL_LIST_MAX_AGE)) return Promise.resolve(true);
+  const requestKey = provider + '|' + apiKey;
+  if (!modelListRequests[requestKey]) {
+    modelListRequests[requestKey] = fetchModelList(provider, apiKey)
+      .then(models => {
+        if (!models.length) return false;
+        modelState.lists[provider] = { at: Date.now(), models };
+        saveModelState();
+        return true;
+      })
+      .catch(() => false)
+      .finally(() => { delete modelListRequests[requestKey]; });
+  }
+  return modelListRequests[requestKey];
+}
+
+function isUnavailable(provider, id) {
+  const since = modelState.unavailable[provider]?.[id];
+  return !!since && Date.now() - since < MODEL_RETRY_AFTER;
+}
+
+// Tries the current rules first, then the ones that shipped with the extension, so a mistaken
+// edit to the rules file can't leave Auto without a working model
+function autoModel(provider) {
+  const listed = (modelState.lists[provider]?.models || []).filter(m => !isUnavailable(provider, m.id));
+  for (const rules of [modelRules, bundledRules]) {
+    const { families, auto, fallback } = rules.providers[provider];
+    const best = listed.filter(m => auto.includes(modelTier(m.id, families))).sort(newestFirst)[0];
+    if (best) return best.id;
+    if (!listed.length && !isUnavailable(provider, fallback)) return fallback;
+  }
+  return bundledRules.providers[provider].fallback;
+}
+
+function currentModel(provider) {
+  const choice = modelState.choice[provider] || 'auto';
+  return choice === 'auto' ? autoModel(provider) : choice;
+}
+
+function isModelUnavailableError(status, err) {
+  const text = `${err.error?.code || ''} ${err.error?.type || ''} ${err.code || ''} ${err.error?.message || err.message || ''}`;
+  if (status === 404) return true;
+  return (status === 400 || status === 403) && /model/i.test(text)
+    && /model_not_found|invalid_model|invalid model|not found|does not exist|do(es)? not have access|no longer (available|supported)|not available|deprecated and|been (retired|shut ?down|discontinued)|decommissioned/i.test(text);
+}
+
+// Newer models drop settings older ones needed. Returns the setting to leave out, if that was the problem.
+function rejectedSetting(status, err) {
+  if (status !== 400 && status !== 422) return '';
+  const text = `${err.error?.param || ''} ${err.error?.message || err.message || JSON.stringify(err)}`;
+  if (/temperature|sampling param/i.test(text)) return 'temperature';
+  if (/thinking|reasoning|effort/i.test(text)) return 'thinking';
+  return '';
+}
+
+function buildAiRequest(provider, model, apiKey, req) {
+  const skip = modelState.rejected[model] || [];
+  const allowed = s => !skip.includes(s);
+  const temperature = req.temperature ?? 0.2;
+  const json = { 'Content-Type': 'application/json' };
+
+  if (provider === 'openai') {
+    const headers = { ...json, 'Authorization': `Bearer ${apiKey}` };
+    if (req.pdf) {
+      return { url: 'https://api.openai.com/v1/responses', headers, body: {
+        model,
+        input: [{ role: 'user', content: [
+          { type: 'input_file', filename: req.filename || 'linkedin-profile.pdf', file_data: `data:application/pdf;base64,${req.pdf}` },
+          { type: 'input_text', text: req.prompt }
+        ] }],
+        ...(allowed('thinking') ? { reasoning: { effort: 'none' } } : {})
+      } };
+    }
+    return { url: 'https://api.openai.com/v1/chat/completions', headers, body: {
+      model,
+      messages: [{ role: 'system', content: req.system }, { role: 'user', content: req.prompt }],
+      ...(allowed('temperature') ? { temperature } : {}),
+      ...(allowed('thinking') ? { reasoning_effort: 'none' } : {}),
+      max_completion_tokens: 16000
+    } };
+  }
+
+  if (provider === 'anthropic') {
+    // Claude 4.6 and later think by default and are steered by effort; earlier ones use temperature
+    const modern = versionAtLeast(model, 4, 6);
+    return { url: 'https://api.anthropic.com/v1/messages',
+      headers: { ...json, 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: {
+        model,
+        max_tokens: modern ? 16000 : 8000,
+        system: req.system,
+        messages: [{ role: 'user', content: req.pdf
+          ? [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: req.pdf } }, { type: 'text', text: req.prompt }]
+          : req.prompt }],
+        ...(!modern && allowed('temperature') ? { temperature } : {}),
+        ...(modern && allowed('thinking') ? { output_config: { effort: 'low' } } : {})
+      } };
+  }
+
+  if (provider === 'mistral') {
+    return { url: 'https://api.mistral.ai/v1/chat/completions', headers: { ...json, 'Authorization': `Bearer ${apiKey}` }, body: {
+      model,
+      messages: [{ role: 'system', content: req.system }, { role: 'user', content: req.prompt }],
+      ...(allowed('temperature') ? { temperature } : {}),
+      max_tokens: 8000
+    } };
+  }
+
+  // Gemini 3 and later replaced temperature and the thinking budget with a thinking level
+  const modern = versionAtLeast(model, 3, 0);
+  return { url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+    headers: { ...json, 'x-goog-api-key': apiKey },
+    body: {
+      contents: [{ parts: req.pdf ? [{ inlineData: { mimeType: 'application/pdf', data: req.pdf } }, { text: req.prompt }] : [{ text: req.prompt }] }],
+      generationConfig: {
+        ...(!modern && allowed('temperature') ? { temperature } : {}),
+        maxOutputTokens: modern ? 24000 : 12000,
+        ...(allowed('thinking') ? { thinkingConfig: modern ? { thinkingLevel: 'low' } : { thinkingBudget: 0 } } : {})
+      }
+    } };
+}
+
+function readAiResponse(provider, data) {
+  let text = '';
+  if (provider === 'gemini') {
+    text = (data.candidates || []).flatMap(c => c.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('');
+  } else if (provider === 'anthropic') {
+    text = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+    if (!text && data.stop_reason === 'refusal') throw new Error('This model declined the request. Choose another model in Settings.');
+  } else if (data.output) {
+    text = data.output_text || data.output.flatMap(item => item.content || []).map(part => part.text || '').join('');
+  } else {
+    const content = data.choices?.[0]?.message?.content;
+    text = Array.isArray(content) ? content.filter(c => c.type === 'text').map(c => c.text).join('') : (content || '');
+  }
+  if (!text) throw new Error(`${AI_PROVIDERS[provider].name} returned an empty answer. Try again, or choose another model in Settings.`);
+  return text;
+}
+
+function aiErrorMessage(provider, status, err, hasPdf) {
+  const detail = err.error?.message || err.message || JSON.stringify(err);
+  if (status === 429 && provider === 'gemini') {
+    return hasPdf ? 'Gemini rate limit reached. Paid tiers work best for PDF analysis.'
+      : 'Free tier rate limit reached. Enable billing at aistudio.google.com to continue.';
+  }
+  if (status === 429 && provider === 'mistral') {
+    return 'Mistral rate limit reached. The free Experiment plan allows ~1 request/second — wait a moment or upgrade to Scale at console.mistral.ai.';
+  }
+  return `${AI_PROVIDERS[provider].name} API ${status}: ${detail}`;
+}
+
+// Every AI call goes through here. It recovers by itself when a model has been retired
+// or no longer accepts a setting, so neither needs an extension update.
+async function requestAI(apiKey, req) {
+  const provider = AI_PROVIDERS[aiProvider] ? aiProvider : 'gemini';
+  refreshModelRules();
+  if (!modelState.lists[provider]) await refreshModelList(provider, apiKey);
+  else refreshModelList(provider, apiKey);
+
+  const tried = new Set();
+  let model = currentModel(provider);
+  let lastError = '';
+  for (let step = 0; step < 8; step++) {
+    const { url, headers, body } = buildAiRequest(provider, model, apiKey, req);
+    const res = await fetchWithBackoff(provider, url, headers, body);
+    if (res.ok) {
+      const text = readAiResponse(provider, await res.json());
+      lastModelUsed = modelLabel(provider, model);
+      return text;
+    }
+    const err = await res.json().catch(() => ({}));
+    lastError = aiErrorMessage(provider, res.status, err, !!req.pdf);
+
+    const setting = rejectedSetting(res.status, err);
+    if (setting && !(modelState.rejected[model] || []).includes(setting)) {
+      modelState.rejected[model] = [...(modelState.rejected[model] || []), setting];
+      saveModelState();
+      continue;
+    }
+    if (isModelUnavailableError(res.status, err)) {
+      const retired = model;
+      tried.add(retired);
+      modelState.unavailable[provider] = { ...(modelState.unavailable[provider] || {}), [retired]: Date.now() };
+      await refreshModelList(provider, apiKey, true);
+      const wasChosen = (modelState.choice[provider] || 'auto') !== 'auto';
+      const next = autoModel(provider);
+      if (tried.has(next)) { saveModelState(); throw new Error(`${modelLabel(provider, retired)} isn't available on your ${AI_PROVIDERS[provider].name} key. Choose another model in Settings.`); }
+      if (wasChosen) {
+        modelState.choice[provider] = 'auto';
+        showModelNotice(`${modelLabel(provider, retired)} is no longer available on your key, so ${modelLabel(provider, next)} was used instead. You can choose another model in Settings.`);
+      }
+      saveModelState();
+      renderModelSelect();
+      model = next;
+      continue;
+    }
+    break;
+  }
+  throw new Error(lastError);
+}
+
+// Mistral's free plan allows ~1 request/second, so retry its 429s before showing an error
+async function fetchWithBackoff(provider, url, headers, body) {
+  const delays = provider === 'mistral' ? [1500, 3000, 6000] : [];
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    if (res.status !== 429 || attempt >= delays.length) return res;
+    await new Promise(r => setTimeout(r, delays[attempt]));
+  }
+}
+
+function callAI(apiKey, prompt, temperature = 0.2, system = RECRUITER_SYSTEM_PROMPT) {
+  return requestAI(apiKey, { prompt, temperature, system });
 }
 
 async function callPdfAI(apiKey, prompt, pdfBase64, filename, temperature = 0) {
   if (aiProvider === 'mistral') {
     // Mistral chat can't take an inline PDF, so extract text with Mistral OCR first
     const pdfText = await mistralOcrPdf(apiKey, pdfBase64);
-    return callMistral(apiKey, `PROFILE PDF CONTENT (${filename || 'linkedin-profile.pdf'}):\n${pdfText}\n\n${prompt}`, temperature);
+    return callAI(apiKey, `PROFILE PDF CONTENT (${filename || 'linkedin-profile.pdf'}):\n${pdfText}\n\n${prompt}`, temperature);
   }
-  if (aiProvider === 'anthropic') {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true'
-      },
-      body: JSON.stringify({
-        model: 'claude-haiku-4-5',
-        max_tokens: 8000,
-        system: 'You are an expert recruiter assistant. Follow all instructions precisely. Return only valid JSON when asked — no markdown, no code fences, no explanation.',
-        messages: [{
-          role: 'user',
-          content: [
-            { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdfBase64 } },
-            { type: 'text', text: prompt }
-          ]
-        }],
-        temperature
-      })
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(`Anthropic API ${res.status}: ${err.error?.message || JSON.stringify(err)}`);
-    }
-    const data = await res.json();
-    return data.content?.filter(b => b.type === 'text').map(b => b.text).join('') || '';
-  }
-  if (aiProvider === 'openai') {
-    const res = await fetch('https://api.openai.com/v1/responses', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`
-      },
-      body: JSON.stringify({
-        model: 'gpt-5.4-mini',
-        input: [{
-          role: 'user',
-          content: [
-            {
-              type: 'input_file',
-              filename: filename || 'linkedin-profile.pdf',
-              file_data: `data:application/pdf;base64,${pdfBase64}`
-            },
-            {
-              type: 'input_text',
-              text: prompt
-            }
-          ]
-        }]
-      })
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(`OpenAI API ${res.status}: ${err.error?.message || JSON.stringify(err)}`);
-    }
-    const data = await res.json();
-    return data.output_text
-      || (data.output || []).flatMap(function(item) { return item.content || []; }).map(function(part) {
-        return part.text || part.output_text || (part.type === 'output_text' ? part.text : '');
-      }).filter(Boolean).join('')
-      || '';
-  }
-  return callGeminiWithParts(apiKey, [
-    { inlineData: { mimeType: 'application/pdf', data: pdfBase64 } },
-    { text: prompt }
-  ], 12000, temperature);
-}
-
-async function callOpenAI(apiKey, prompt, temperature = 0.2) {
-  const res = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({
-      model: 'gpt-5.4-mini',
-      messages: [
-        { role: 'system', content: 'You are an expert recruiter assistant. Follow all instructions precisely. Return only valid JSON when asked — no markdown, no code fences, no explanation.' },
-        { role: 'user', content: prompt }
-      ],
-      temperature,
-      max_completion_tokens: 8000
-    })
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(`OpenAI API ${res.status}: ${err.error?.message || JSON.stringify(err)}`);
-  }
-  const data = await res.json();
-  return data.choices?.[0]?.message?.content || '';
-}
-
-const MISTRAL_MODEL = 'mistral-medium-latest';
-
-// Free tier allows ~1 request/second, so retry 429s with backoff before surfacing an error
-async function mistralFetch(path, apiKey, body) {
-  const delays = [1500, 3000, 6000];
-  for (let attempt = 0; ; attempt++) {
-    const res = await fetch(`https://api.mistral.ai/v1/${path}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`
-      },
-      body: JSON.stringify(body)
-    });
-    if (res.ok) return res.json();
-    if (res.status === 429 && attempt < delays.length) {
-      await new Promise(r => setTimeout(r, delays[attempt]));
-      continue;
-    }
-    const err = await res.json().catch(() => ({}));
-    if (res.status === 429) {
-      throw new Error('Mistral rate limit reached. The free Experiment plan allows ~1 request/second — wait a moment or upgrade to Scale at console.mistral.ai.');
-    }
-    throw new Error(`Mistral API ${res.status}: ${err.message || err.error?.message || JSON.stringify(err)}`);
-  }
-}
-
-async function callMistral(apiKey, prompt, temperature = 0.2, maxTokens = 8000) {
-  const data = await mistralFetch('chat/completions', apiKey, {
-    model: MISTRAL_MODEL,
-    messages: [
-      { role: 'system', content: 'You are an expert recruiter assistant. Follow all instructions precisely. Return only valid JSON when asked — no markdown, no code fences, no explanation.' },
-      { role: 'user', content: prompt }
-    ],
-    temperature,
-    max_tokens: maxTokens
-  });
-  const content = data.choices?.[0]?.message?.content;
-  if (Array.isArray(content)) return content.filter(c => c.type === 'text').map(c => c.text).join('');
-  return content || '';
+  return requestAI(apiKey, { prompt, temperature, system: RECRUITER_SYSTEM_PROMPT, pdf: pdfBase64, filename });
 }
 
 async function mistralOcrPdf(apiKey, pdfBase64) {
-  const data = await mistralFetch('ocr', apiKey, {
-    model: 'mistral-ocr-latest',
-    document: { type: 'document_url', document_url: `data:application/pdf;base64,${pdfBase64}` }
-  });
+  const res = await fetchWithBackoff('mistral', 'https://api.mistral.ai/v1/ocr',
+    { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+    { model: 'mistral-ocr-latest', document: { type: 'document_url', document_url: `data:application/pdf;base64,${pdfBase64}` } });
+  if (!res.ok) throw new Error(aiErrorMessage('mistral', res.status, await res.json().catch(() => ({})), true));
+  const data = await res.json();
   const text = (data.pages || []).map(p => p.markdown || '').join('\n\n').trim();
   if (!text) throw new Error('Mistral OCR returned no text from the PDF.');
   return text;
+}
+
+function showModelNotice(msg) {
+  const el = document.getElementById('modelNotice');
+  if (!el) return;
+  el.textContent = msg;
+  addSettingsButton(el, function() { el.style.display = 'none'; openSetup(); });
+  el.style.display = 'block';
+}
+
+// Model dropdown in Settings, for whichever provider is selected there
+function renderModelSelect(selected) {
+  const select = document.getElementById('modelSelect');
+  if (!select) return;
+  const provider = document.getElementById('providerSelect').value;
+  const choice = selected || modelState.choice[provider] || 'auto';
+  const models = (modelState.lists[provider]?.models || []).filter(m => !isUnavailable(provider, m.id) || m.id === choice);
+  const options = [{ id: 'auto', name: `Auto (recommended): ${modelLabel(provider, autoModel(provider))}` }]
+    .concat(models.map(m => ({ id: m.id, name: modelLabel(provider, m.id) })));
+  if (!options.some(o => o.id === choice)) options.push({ id: choice, name: modelLabel(provider, choice) });
+  select.innerHTML = options.map(o => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.name)}</option>`).join('');
+  select.value = choice;
+}
+
+// Loads the list for the provider and key currently typed in Settings, saved or not
+async function loadModelsForSettings(force) {
+  const provider = document.getElementById('providerSelect').value;
+  const apiKey = document.getElementById('apiKeyInput').value.trim();
+  const note = document.getElementById('modelNote');
+  const setNote = t => { if (note) note.textContent = t; };
+  if (!apiKey) { renderModelSelect(); setNote('Add your API key to see every model it can use.'); return; }
+  setNote('Loading models...');
+  const ok = await refreshModelList(provider, apiKey, force);
+  if (document.getElementById('providerSelect').value !== provider) return;
+  renderModelSelect(document.getElementById('modelSelect').value === 'auto' ? undefined : document.getElementById('modelSelect').value);
+  setNote(ok ? 'Auto moves to the newest fast, low-cost model by itself. Provider prices can change between models.'
+    : 'Couldn\'t load the model list. Auto still works. Check your API key if scans fail.');
 }
 
 function updateApiKeyPlaceholder(provider) {
@@ -741,7 +986,7 @@ Experience section:
 ${experienceText}`;
 
   try {
-    const text = await callAI(apiKey, prompt, 0, MODEL_SCORE);
+    const text = await callAI(apiKey, prompt, 0);
     const clean = text.replace(/\`\`\`json|\`\`\`/g, '').trim();
     const parsed = JSON.parse(clean);
     if (Array.isArray(parsed) && parsed.length > 0) {
@@ -754,24 +999,65 @@ ${experienceText}`;
   } catch(e) { /* silent fail */ }
 }
 
+// True when the open page belongs to someone other than the candidate already loaded
+function isDifferentCandidate(url, name) {
+  if (!currentCandidate.name) return true;
+  const key = u => normalizeLinkedInProfileUrl(u).toLowerCase().replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/^https?:\/\/(www\.)?/, '');
+  const open = key(url), loaded = key(currentCandidate.url);
+  if (open && loaded) return open !== loaded;
+  return !!name && name.toLowerCase() !== currentCandidate.name.toLowerCase();
+}
+
+// Runs from Scan companies on the Scan tab and Find on page in the Companies card
 async function scanCompanies() {
+  hideError();
   const apiKey = document.getElementById('apiKeyInput').value.trim();
   if (!apiKey) { showError('Add your API key in Settings first.'); return; }
-  const btn = document.getElementById('scanBtn');
-  btn.disabled = true; btn.innerHTML = 'Scanning...'; hideError();
+  const scanTabBtn = document.getElementById('scanCompaniesBtn');
+  const cardBtn = document.getElementById('scanBtn');
+  [scanTabBtn, cardBtn].forEach(b => { b.disabled = true; b.textContent = 'Scanning...'; });
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!isLinkedInProfileUrl(tab?.url)) { showError('Open a LinkedIn profile in this tab, then scan companies.'); return; }
     const pageData = await getPageData(tab.id);
     if (!pageData?.pageText) { showError('Could not read page.'); return; }
-    if (pageData.candidateName) {
-      currentCandidate.name = pageData.candidateName;
+    const name = cleanCandidateName(pageData.candidateName || '');
+    const url = pageData.url || tab.url;
+    if (isDifferentCandidate(url, name)) {
+      // Start clean so one person's companies and assessment never mix with another's
+      currentCandidate = { name: name || 'Unknown Candidate', url, pageText: pageData.pageText, source: 'linkedin' };
+      companies.clear();
+      results = [];
+      candidateScore = null;
+      loadNotesForCurrentCandidate();
+      renderCompanyTags();
+      updateAnalyseSection();
+      document.getElementById('detectedSection').style.display = 'none';
+      document.getElementById('clearBtn').style.display = 'none';
+      document.getElementById('candidateMeta').textContent = 'LinkedIn profile';
+      document.getElementById('autoBadge').style.display = 'inline';
+      renderResults();
+    } else if (name) {
+      currentCandidate.name = name;
       currentCandidate.pageText = pageData.pageText;
-      document.getElementById('candidateName').textContent = pageData.candidateName;
     }
+    if (pageData.companyLinks) companyLinks = { ...companyLinks, ...pageData.companyLinks };
+    document.getElementById('candidateName').textContent = currentCandidate.name;
     await extractCompanies(pageData.pageText, apiKey, pageData.companies || []);
-    if (companies.size === 0) showError('No companies detected. Add them manually.');
-  } catch(err) { showError('Scan failed: ' + err.message); }
-  btn.disabled = false; btn.innerHTML = '&#x1F50D; Scan Companies';
+    updateCandidateCards();
+    switchTab('results');
+    if (companies.size === 0) {
+      showError('No companies detected. Add them manually.');
+    } else if (!results.length && !candidateScore) {
+      document.getElementById('resultsEmpty').style.display = 'none';
+    }
+    document.getElementById('companiesCard').scrollIntoView({ block: 'nearest' });
+  } catch(err) {
+    showError('Scan failed: ' + err.message);
+  } finally {
+    scanTabBtn.disabled = false; scanTabBtn.textContent = '◎ Scan companies';
+    cardBtn.disabled = false; cardBtn.textContent = 'Find on page';
+  }
 }
 
 async function fileToBase64(file) {
@@ -972,9 +1258,10 @@ ${dimensionsPromptSection}
 If redFlags is empty return []. If explore is empty return [].
 IMPORTANT: Return the JSON object only. No markdown. No code fences. No explanation. Your entire response must start with { and end with }.`;
 
-  const text = await callAI(apiKey, prompt, 0, MODEL_SCORE);
+  const text = await callAI(apiKey, prompt, 0);
   const parsed = parseJSON(text);
   if (parsed && parsed.dimensions) {
+    parsed.model = lastModelUsed;
     if (hasDimensions) {
       const weightedScore = activeRole.dimensions.reduce((total, dim) => {
         const result = parsed.dimensions.find(d => d.label === dim.label);
@@ -1005,8 +1292,8 @@ async function handlePdfUpload(e) {
   const apiKey = document.getElementById('apiKeyInput').value.trim();
   if (!apiKey) { showError('Add your API key in Settings first.'); return; }
   const activeRole = roles.find(r => r.id === activeRoleId);
-  if (!activeRole) { showError('No active role selected. Go to Settings.'); return; }
-  if (!recruiterRoleTitle || !recruiterCompanyName) { showError('Add your role title and company name in Settings before scoring.'); return; }
+  if (!activeRole) { showError('Add a role in Settings first.'); return; }
+  if (!recruiterRoleTitle || !recruiterCompanyName) { showError('Add your role title and company name in Settings first.'); return; }
   const fileNameEl = document.getElementById('pdfFileName');
   if (fileNameEl) fileNameEl.textContent = file.name;
   hideError();
@@ -1018,7 +1305,7 @@ async function handlePdfUpload(e) {
   try {
     const extracted = await extractCandidateFromPdf(file, apiKey);
     currentCandidate = {
-      name: extracted.candidateName || file.name.replace(/\.pdf$/i, ''),
+      name: cleanCandidateName(extracted.candidateName) || cleanCandidateName(file.name.replace(/\.pdf$/i, '')),
       url: normalizeLinkedInProfileUrl(extracted.profileUrl) || findLinkedInProfileUrl(extracted.profileText) || '',
       pageText: extracted.profileText,
       source: 'pdf'
@@ -1032,11 +1319,11 @@ async function handlePdfUpload(e) {
     document.getElementById('detectedSection').style.display = companies.size ? 'block' : 'none';
     document.getElementById('clearBtn').style.display = companies.size ? 'block' : 'none';
     updateAnalyseSection();
-    document.getElementById('loadingText').textContent = 'Scoring candidate profile...';
+    document.getElementById('loadingText').textContent = 'Scanning profile...';
     document.getElementById('loadingCompanyName').textContent = currentCandidate.name;
     await scoreCurrentCandidateFromText(apiKey, activeRole);
   } catch (err) {
-    showError('PDF assessment failed: ' + err.message);
+    showError('PDF scan failed: ' + err.message);
   }
   document.getElementById('loadingState').style.display = 'none';
   renderResults();
@@ -1049,7 +1336,13 @@ let githubData = null;
 
 function githubShowError(msg) {
   const el = document.getElementById('githubError');
-  if (el) { el.textContent = msg; el.style.display = 'block'; }
+  if (!el) return;
+  let text = String(msg || '').replace(/^Error: /, '');
+  if (/GitHub API error: 401|Bad credentials/i.test(text)) text = 'GitHub didn\'t accept your token. Check it in Settings.';
+  else if (!/GitHub/i.test(text)) text = friendlyError(text);
+  el.textContent = text;
+  if (/Settings/.test(text)) addSettingsButton(el, function() { el.style.display = 'none'; openSetup(); });
+  el.style.display = 'block';
 }
 function githubHideError() {
   const el = document.getElementById('githubError');
@@ -1198,49 +1491,8 @@ ${repoSummary || 'No public repos found.'}${fitRoleContext}
 Return ONLY a raw JSON object, no markdown, no backticks:
 ${returnSchema}`;
 
-    const model = 'gemini-2.5-flash';
-    const activeAiProvider = aiProvider;
-    let aiResponse = '';
-
-    if (activeAiProvider === 'openai') {
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
-        body: JSON.stringify({ model: 'gpt-5.4-mini', messages: [{ role: 'system', content: 'You are an expert technical recruiter. Return only raw JSON — no markdown, no code fences, no explanation.' }, { role: 'user', content: modelPrompt }], temperature: 0.3, max_completion_tokens: 4000 })
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(`OpenAI API ${res.status}: ${err.error?.message || JSON.stringify(err)}`);
-      }
-      const data = await res.json();
-      aiResponse = data.choices?.[0]?.message?.content || '';
-    } else if (activeAiProvider === 'mistral') {
-      aiResponse = await callMistral(apiKey, modelPrompt, 0.3, 1200);
-    } else if (activeAiProvider === 'anthropic') {
-      const res = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-        body: JSON.stringify({ model: 'claude-haiku-4-5', max_tokens: 1200, messages: [{ role: 'user', content: modelPrompt }], temperature: 0.3 })
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(`Anthropic API ${res.status}: ${err.error?.message || JSON.stringify(err)}`);
-      }
-      const data = await res.json();
-      aiResponse = data.content?.filter(b => b.type === 'text').map(b => b.text).join('') || '';
-    } else {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: modelPrompt }] }], generationConfig: { temperature: 0.3, maxOutputTokens: 1200, thinkingConfig: { thinkingBudget: 0 } } })
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(`Gemini API ${res.status}: ${err.error?.message || JSON.stringify(err)}`);
-      }
-      const data = await res.json();
-      aiResponse = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    }
+    const aiResponse = await callAI(apiKey, modelPrompt, 0.3, 'You are an expert technical recruiter. Return only raw JSON — no markdown, no code fences, no explanation.');
+    const modelUsed = lastModelUsed;
 
     let summary = '';
     let outreachHook = '';
@@ -1268,10 +1520,10 @@ ${returnSchema}`;
     }
 
     if (!summary && aiResponse) throw new Error(`AI response could not be parsed. Raw response: ${aiResponse.substring(0, 200)}`);
-    githubData = { user, ownRepos, langsSorted, notableProjects, lastPushed, totalStars, tier, summary, outreachHook, fitTier, fitReasons, fitRoleName };
+    githubData = { user, ownRepos, langsSorted, notableProjects, lastPushed, totalStars, tier, summary, outreachHook, fitTier, fitReasons, fitRoleName, modelUsed };
 
     // Save to history and results
-    currentCandidate.name = user.name || user.login;
+    currentCandidate.name = cleanCandidateName(user.name) || user.login;
     currentCandidate.url = `https://github.com/${user.login}`;
     currentCandidate.source = 'github';
     currentCandidate.pageText = '';
@@ -1281,6 +1533,7 @@ ${returnSchema}`;
     if (activeRole) {
       // Build a score object compatible with addToHistory
       const githubScore = {
+        model: modelUsed,
         score: fitTier.toLowerCase().includes('strong') ? 75 : fitTier.toLowerCase().includes('partial') ? 50 : fitTier ? 25 : null,
         tier: fitTier.toLowerCase().includes('strong') ? 'Strong' : fitTier.toLowerCase().includes('partial') ? 'Potential' : fitTier ? 'Weak' : 'N/A',
         headline: summary ? summary.split('.')[0] + '.' : 'GitHub Technical Profile',
@@ -1301,7 +1554,7 @@ ${returnSchema}`;
 
   } catch(err) {
     document.getElementById('githubLoading').style.display = 'none';
-    githubShowError('Error: ' + err.message);
+    githubShowError(err.message);
   }
 }
 
@@ -1310,9 +1563,11 @@ function renderGitHubResults(d) {
   document.getElementById('githubResults').style.display = 'block';
 
   const { user, langsSorted, notableProjects, lastPushed, totalStars, tier, summary, outreachHook, fitTier, fitReasons, fitRoleName } = d;
+  const modelEl = document.getElementById('githubModelUsed');
+  if (modelEl) modelEl.textContent = d.modelUsed ? ' Model: ' + d.modelUsed + '.' : '';
 
   // Header
-  document.getElementById('githubCandidateName').textContent = user.name || user.login;
+  document.getElementById('githubCandidateName').textContent = cleanCandidateName(user.name) || user.login;
   const lastActiveStr = lastPushed
     ? 'Last active: ' + lastPushed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
     : 'No public activity';
@@ -1424,6 +1679,15 @@ function getProjectsPlainText() {
   }).join('\n');
 }
 
+// Scan shows LinkedIn options normally, and GitHub analysis when the active page is a GitHub profile
+function setScanMode(tabUrl) {
+  const isGitHub = !!tabUrl && /https:\/\/github\.com\/[^/]+\/?([?#].*)?$/.test(tabUrl);
+  const li = document.getElementById('linkedinMode');
+  const gh = document.getElementById('githubMode');
+  if (li) li.style.display = isGitHub ? 'none' : 'block';
+  if (gh) gh.style.display = isGitHub ? 'block' : 'none';
+}
+
 function showGitHubTabState(tabUrl) {
   if (!githubToken) {
     document.getElementById('githubSetup').style.display = 'block';
@@ -1497,7 +1761,7 @@ function setupGitHubTab() {
   document.getElementById('copyAllGithubBtn').addEventListener('click', function() {
     if (!githubData) return;
     const { user, langsSorted, totalStars, tier, summary, outreachHook, fitTier, fitReasons, fitRoleName } = githubData;
-    const name = user.name || user.login;
+    const name = cleanCandidateName(user.name) || user.login;
     const langs = langsSorted.map(l => `${l.lang} ${l.pct}%`).join(', ');
     const fitBlock = fitTier && fitReasons.length ? [
       '',
@@ -1531,12 +1795,29 @@ function setupGitHubTab() {
 }
 
 // --- Score Profile ---
+function isGitHubProfileUrl(url) { return !!url && /https:\/\/github\.com\/[^/]+\/?([?#].*)?$/.test(url); }
+function isLinkedInProfileUrl(url) { return !!url && /linkedin\.com\/(in|talent|recruiter)\//.test(url); }
+
 async function scoreProfile() {
+  hideError();
   const apiKey = document.getElementById('apiKeyInput').value.trim();
   if (!apiKey) { showError('Add your API key in Settings first.'); return; }
+  // Route by the page that's actually open, in case the panel hasn't caught up with it
+  let tabUrl = '';
+  try { const [t] = await chrome.tabs.query({ active: true, currentWindow: true }); tabUrl = t?.url || ''; } catch (e) {}
+  if (isGitHubProfileUrl(tabUrl)) {
+    setScanMode(tabUrl);
+    showGitHubTabState(tabUrl);
+    if (githubToken) runGitHubAnalysis();
+    return;
+  }
+  if (!isLinkedInProfileUrl(tabUrl)) {
+    showError('Open a LinkedIn or GitHub profile in this tab, then click Scan profile. Or drop a LinkedIn PDF below.');
+    return;
+  }
   const activeRole = roles.find(r => r.id === activeRoleId);
-  if (!activeRole) { showError('No active role selected. Go to Settings.'); return; }
-  if (!recruiterRoleTitle || !recruiterCompanyName) { showError('Add your role title and company name in Settings before scoring.'); return; }
+  if (!activeRole) { showError('Add a role in Settings first.'); return; }
+  if (!recruiterRoleTitle || !recruiterCompanyName) { showError('Add your role title and company name in Settings first.'); return; }
 
   const btn = document.getElementById('scoreProfileBtn');
   btn.disabled = true; btn.textContent = 'Loading profile...'; hideError();
@@ -1552,43 +1833,43 @@ async function scoreProfile() {
     const pageData = await getPageData(tab.id);
     if (!pageData?.pageText) {
       showError('Could not read page. Open a LinkedIn or GitHub profile.');
-      btn.disabled = false; btn.innerHTML = '&#9733; Score Full Profile'; return;
+      btn.disabled = false; btn.innerHTML = '▸ Scan profile'; return;
     }
     currentCandidate.pageText = pageData.pageText;
     currentCandidate.source = pageData.isGitHub ? 'github' : 'linkedin';
     currentCandidate.url = pageData.isGitHub ? (pageData.url || tab.url) : (normalizeLinkedInProfileUrl(pageData.url || tab.url || '') || '');
     if (pageData.candidateName) {
-      currentCandidate.name = pageData.candidateName;
-      document.getElementById('candidateName').textContent = pageData.candidateName;
+      currentCandidate.name = cleanCandidateName(pageData.candidateName) || currentCandidate.name;
+      document.getElementById('candidateName').textContent = currentCandidate.name;
     }
     document.getElementById('candidateMeta').textContent = currentCandidate.source === 'github' ? 'GitHub profile' : 'LinkedIn profile';
     document.getElementById('autoBadge').style.display = 'inline';
   } catch(err) {
     showError('Could not read page: ' + err.message);
-    btn.disabled = false; btn.innerHTML = '&#9733; Score Full Profile'; return;
+    btn.disabled = false; btn.innerHTML = '▸ Scan profile'; return;
   }
 
-  btn.textContent = 'Scoring...';
-  document.getElementById('loadingText').textContent = 'Scoring candidate profile...';
+  btn.textContent = 'Scanning...';
+  document.getElementById('loadingText').textContent = 'Scanning profile...';
   document.getElementById('loadingCompanyName').textContent = currentCandidate.name;
 
   try {
     await scoreCurrentCandidateFromText(apiKey, activeRole);
   } catch(err) {
-    showError('Scoring failed: ' + err.message);
+    showError('Scan failed: ' + err.message);
   }
 
   document.getElementById('loadingState').style.display = 'none';
   renderResults();
-  btn.disabled = false; btn.innerHTML = '&#9733; Score Full Profile';
+  btn.disabled = false; btn.innerHTML = '▸ Scan profile';
 }
 
 // --- Analyse companies ---
 async function analyseCompanies() {
   const apiKey = document.getElementById('apiKeyInput').value.trim();
-  if (!apiKey) { showError('No API key. Go to Settings.'); return; }
+  if (!apiKey) { showError('Add your API key in Settings first.'); return; }
   const activeRole = roles.find(r => r.id === activeRoleId);
-  if (!activeRole) { showError('No active role selected.'); return; }
+  if (!activeRole) { showError('Add a role in Settings first.'); return; }
 
   hideError(); results = [];
   switchTab('results');
@@ -1609,6 +1890,7 @@ async function analyseCompanies() {
     renderResults();
   }
   document.getElementById('loadingState').style.display = 'none';
+  updateCandidateRecords({ companies: results.slice(), companyNames: Array.from(companies) }, activeRole.id);
 }
 
 async function analyseCompany(companyName, role, apiKey) {
@@ -1617,7 +1899,7 @@ async function analyseCompany(companyName, role, apiKey) {
     : '';
   const prompt = `Analyse the company "${companyName}" for a recruiter hiring for:\nROLE: ${role.name}\nICP: ${role.icp}${companyTypeStr}\nBe concise. Use "Unknown" for unverifiable fields.\n\nReturn ONLY a raw JSON object — no markdown, no code fences:\n{"company": "${companyName}", "relevance": "<High|Medium|Low>", "summary": "<2-3 sentences>", "meta": ["Industry: X", "Size: X", "Stage: X", "HQ: X", "Type: <B2B|B2C|B2B+B2C|Marketplace|PLG|Unknown>"], "tech_stack": ["<confirmed tool or technology>"], "customers_industries": ["<sector or industry this company sells into>"], "reasoning": "<1-2 sentences on ICP fit, mention company type match or mismatch>"}\n\nFor tech_stack: list only confirmed tools, languages, frameworks, or platforms this company is known to use (e.g. Python, Salesforce, AWS, React). Maximum 8. Use empty array [] if unknown.\nFor customers_industries: ONLY populate if the company is B2B, B2B+B2C, or PLG. List the specific sectors or industries this company sells into (e.g. Financial Services, Insurance, Manufacturing, Healthcare, Public Sector, Retail, Telecoms). Maximum 6. Use empty array [] if B2C-only, Marketplace, or unknown customer base.`;
 
-  const text = await callAI(apiKey, prompt, 0, MODEL_SCORE);
+  const text = await callAI(apiKey, prompt, 0);
   const parsed = parseJSON(text);
   if (parsed && parsed.relevance && parsed.summary) return parsed;
   return { company: companyName, relevance: 'unknown', summary: text?.substring(0, 200) || 'No response.', meta: [], tech_stack: [], customers_industries: [], reasoning: 'Parse failed.' };
@@ -1641,8 +1923,10 @@ function removeCompany(name) {
   if (companies.size === 0) document.getElementById('detectedSection').style.display = 'none';
 }
 
+// Clears companies and their analysis only. The candidate's score stays
 function clearAll() {
-  companies.clear(); companyLinks = {}; results = []; candidateScore = null;
+  companies.clear(); companyLinks = {}; results = [];
+  updateCandidateRecords({ companies: [], companyNames: [] }, activeRoleId);
   renderCompanyTags(); renderResults(); updateAnalyseSection();
   document.getElementById('detectedSection').style.display = 'none';
   document.getElementById('clearBtn').style.display = 'none';
@@ -1666,13 +1950,71 @@ function updateAnalyseSection() {
 }
 
 // --- Notes ---
+// --- Candidate record: companies and notes travel with the saved scan ---
+
+function candidateKeyUrl(url) {
+  return String(normalizeLinkedInProfileUrl(url) || url || '').toLowerCase().replace(/\/+$/, '');
+}
+
+function isSameCandidate(entry, cand) {
+  const a = candidateKeyUrl(entry.url), b = candidateKeyUrl(cand.url);
+  if (a && b) return a === b;
+  return !!entry.name && cleanCandidateName(entry.name) === cleanCandidateName(cand.name);
+}
+
+// Updates every saved scan of the current candidate (optionally only for one role)
+function updateCandidateRecords(patch, roleId) {
+  let changed = false;
+  sessionHistory.forEach(function(h) {
+    if (isSameCandidate(h, currentCandidate) && (!roleId || h.roleId === roleId)) { Object.assign(h, patch); changed = true; }
+  });
+  if (changed) chrome.storage.local.set({ history: sessionHistory });
+  return changed;
+}
+
+function notesKey() {
+  return 'notes_' + (candidateKeyUrl(currentCandidate.url) || cleanCandidateName(currentCandidate.name) || 'default');
+}
+
+// Shows the latest notes for the loaded candidate: saved scan first, then the notes store
+function loadNotesForCurrentCandidate() {
+  const el = document.getElementById('notesArea');
+  if (!el) return;
+  const saved = sessionHistory.find(function(h) { return isSameCandidate(h, currentCandidate) && h.notes; });
+  el.value = saved ? saved.notes : '';
+  document.getElementById('notesSaved').textContent = '';
+  const key = notesKey(), forUrl = currentCandidate.url;
+  chrome.storage.local.get([key], function(data) {
+    if (currentCandidate.url === forUrl && typeof data[key] === 'string' && data[key] !== el.value) el.value = data[key];
+  });
+}
+
 function saveNotes() {
   const notes = document.getElementById('notesArea').value;
-  const key = `notes_${currentCandidate.url || 'default'}`;
-  chrome.storage.local.set({ [key]: notes }, () => {
+  updateCandidateRecords({ notes: notes.trim() });
+  chrome.storage.local.set({ [notesKey()]: notes }, () => {
     document.getElementById('notesSaved').textContent = 'Saved';
     setTimeout(() => { document.getElementById('notesSaved').textContent = ''; }, 1500);
   });
+}
+
+// Reopens a saved scan with everything attached to it
+function restoreCandidateFromEntry(entry) {
+  candidateScore = entry;
+  currentCandidate.name = cleanCandidateName(entry.name) || entry.name;
+  currentCandidate.url = entry.source === 'github' ? entry.url : normalizeLinkedInProfileUrl(entry.url);
+  currentCandidate.pageText = entry.pageText || '';
+  currentCandidate.source = entry.source || 'linkedin';
+  document.getElementById('candidateName').textContent = currentCandidate.name;
+  document.getElementById('candidateMeta').textContent = (entry.source === 'pdf') ? 'LinkedIn PDF upload' : (entry.source === 'github') ? 'GitHub profile' : 'LinkedIn profile';
+  results = Array.isArray(entry.companies) ? entry.companies.slice() : [];
+  companies = new Set(entry.companyNames || results.map(function(r) { return r.company; }).filter(Boolean));
+  renderCompanyTags();
+  updateAnalyseSection();
+  document.getElementById('detectedSection').style.display = companies.size ? 'block' : 'none';
+  document.getElementById('clearBtn').style.display = companies.size ? 'block' : 'none';
+  loadNotesForCurrentCandidate();
+  renderResults();
 }
 
 // --- History ---
@@ -1697,9 +2039,12 @@ function addToHistory(score, roleName, roleId) {
     redFlags: score.redFlags || [],
     explore: score.explore || [],
     recommendation: score.recommendation,
+    model: score.model || '',
     source: currentCandidate.source || 'linkedin',
     sourceLabel: getSourceTagLabel(currentCandidate.source || 'linkedin'),
     notes: notesValue,
+    companies: results.slice(),
+    companyNames: Array.from(companies),
     pageText: currentCandidate.pageText ? currentCandidate.pageText.substring(0, 18000) : '',
     timestamp: new Date().toLocaleDateString('en-GB')
   };
@@ -1711,7 +2056,17 @@ function addToHistory(score, roleName, roleId) {
   renderCompareView();
 }
 
+// Saved tab: Scans or Shortlist
+function showSavedSection(section) {
+  document.querySelectorAll('.history-switch-btn').forEach(function(b) { b.classList.toggle('active', b.dataset.section === section); });
+  document.getElementById('historyScansSection').style.display = section === 'scans' ? 'block' : 'none';
+  document.getElementById('historyShortlistSection').style.display = section === 'shortlist' ? 'block' : 'none';
+  if (section === 'shortlist') renderCompareView();
+}
+
 function renderHistory() {
+  const scansCount = document.getElementById('historyScansCount');
+  if (scansCount) scansCount.textContent = sessionHistory.length ? '(' + sessionHistory.length + ')' : '';
   const list = document.getElementById('historyList');
   const empty = document.getElementById('historyEmpty');
   const filterBar = document.getElementById('historyFilterBar');
@@ -1744,7 +2099,6 @@ function renderHistory() {
             <div class="source-tag-row"><span class="source-tag">${escapeHtml(sourceLabel)}</span></div>
           </div>
           <div class="history-score-wrap">
-            <div class="history-score score-tier-${h.score >= 70 ? 'high' : h.score >= 45 ? 'med' : 'low'}">${h.score}</div>
             <span class="relevance-badge relevance-${tierClass}">${escapeHtml(h.tier)}</span>
           </div>
         </div>
@@ -1758,13 +2112,7 @@ function renderHistory() {
       if (e.target.tagName === 'A') return;
       const entry = sessionHistory.find(h => h.id === el.dataset.id);
       if (!entry) return;
-      candidateScore = entry;
-      currentCandidate.name = entry.name;
-      currentCandidate.url = entry.source === 'github' ? entry.url : normalizeLinkedInProfileUrl(entry.url);
-      document.getElementById('candidateName').textContent = entry.name;
-      var notesEl = document.getElementById('notesArea');
-      if (notesEl) notesEl.value = entry.notes || '';
-      renderResults();
+      restoreCandidateFromEntry(entry);
       switchTab('results');
     });
   });
@@ -1815,7 +2163,7 @@ function renderCompareView() {
               : '';
             return '<div class="compare-dim-row">'
               + '<span class="compare-dim-label">' + escapeHtml(dim.label || '') + '</span>'
-              + '<strong class="compare-dim-score score-tier-' + tierCls + '">' + escapeHtml(String(dim.score ?? '')) + '<span class="compare-dim-denom">/100</span></strong>'
+              + '<span class="relevance-badge relevance-' + tierClassOf(dim.score || 0) + ' dim-tier">' + tierLabel(dim.score || 0) + '</span>'
               + '</div>'
               + noteHtml;
           }).join('')
@@ -1832,10 +2180,10 @@ function renderCompareView() {
         + '<div style="flex:1;min-width:0;">'
         + '<div class="compare-item-title-row">'
         + '<div class="compare-item-name">' + nameHtml + '</div>'
-        + '<div class="history-score score-tier-' + scoreClass + '">' + escapeHtml(String(item.score || 0)) + '</div>'
+        + '<span class="relevance-badge relevance-' + tierClassOf(item.score || 0) + '">' + escapeHtml(item.tier || tierLabel(item.score || 0)) + '</span>'
         + '</div>'
         + '<div class="source-tag-row"><span class="source-tag">' + escapeHtml(sourceLabel) + '</span></div>'
-        + '<div class="compare-item-meta">' + escapeHtml(item.timestamp || '') + ' · ' + escapeHtml(item.tier || '') + '</div>'
+        + '<div class="compare-item-meta">' + escapeHtml(item.timestamp || '') + '</div>'
         + '<div class="compare-item-inline-actions">'
         + '<button class="btn-danger compare-delete-candidate" data-entry-id="' + encodeURIComponent(item.id || '') + '" data-entry-name="' + encodeURIComponent(item.name || 'this candidate') + '" type="button">Delete candidate</button>'
         + '</div>'
@@ -1953,16 +2301,8 @@ function renderCompareView() {
       var entryId = decodeURIComponent(btn.dataset.id || '');
       var entry = sessionHistory.find(function(h) { return h.id === entryId; });
       if (!entry) return;
-      // Restore candidate context
-      candidateScore = entry;
-      currentCandidate.name = entry.name;
-      currentCandidate.url = entry.source === 'github' ? entry.url : normalizeLinkedInProfileUrl(entry.url);
-      currentCandidate.pageText = entry.pageText || '';
-      currentCandidate.source = entry.source || 'linkedin';
-      document.getElementById('candidateName').textContent = entry.name;
-      document.getElementById('candidateMeta').textContent = (entry.source === 'pdf') ? 'LinkedIn PDF upload' : (entry.source === 'github') ? 'GitHub profile' : 'LinkedIn profile';
-      // Switch to results tab and scroll to outreach
-      renderResults();
+      // Restore candidate context, then scroll to outreach
+      restoreCandidateFromEntry(entry);
       switchTab('results');
       setTimeout(function() {
         var outreachCard = document.getElementById('outreachCard');
@@ -2007,17 +2347,17 @@ function buildHistoryCsvRows(items) {
       item.roleName || '',
       item.name || '',
       item.url || '',
-      item.score || 0,
       item.tier || '',
       item.timestamp || '',
       item.headline || '',
-      (item.dimensions || []).map(function(d) { return (d.label || '') + ': ' + (d.score ?? ''); }).join(' | '),
+      (item.dimensions || []).map(function(d) { return (d.label || '') + ': ' + tierLabel(d.score || 0); }).join(' | '),
       (item.strengths || []).join(' | '),
       (item.gaps || []).join(' | '),
       (item.redFlags || []).join(' | '),
       (item.explore || []).join(' | '),
       item.recommendation || '',
-      item.notes || ''
+      item.notes || '',
+      (item.companies || []).map(function(c) { return (c.company || '') + (c.relevance ? ': ' + c.relevance : ''); }).join(' | ')
     ].map(toCsvValue).join(',');
   });
 }
@@ -2025,7 +2365,7 @@ function buildHistoryCsvRows(items) {
 function downloadHistoryCsv(roleName) {
   const items = roleName ? sessionHistory.filter(function(item) { return item.roleName === roleName; }) : sessionHistory.slice();
   if (!items.length) return;
-  const headers = ['Role','Candidate Name','Profile URL','Score','Tier','Scored On','Headline','Dimensions','Strengths','Gaps','Red Flags','Worth Exploring','Recommendation','Notes'];
+  const headers = ['Role','Candidate Name','Profile URL','Assessment','Assessed On','Headline','Role Criteria','Strengths','Gaps','Red Flags','Worth Exploring','Recommendation','Notes','Companies'];
   const csv = [headers.map(toCsvValue).join(',')].concat(buildHistoryCsvRows(items)).join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -2040,7 +2380,17 @@ function downloadHistoryCsv(roleName) {
 }
 
 // --- Results ---
+// Companies and Notes cards show on Results whenever a candidate is loaded
+function updateCandidateCards() {
+  const loaded = !!(currentCandidate && currentCandidate.name);
+  const companiesCard = document.getElementById('companiesCard');
+  const notesCard = document.getElementById('notesCard');
+  if (companiesCard) companiesCard.style.display = loaded && currentCandidate.source !== 'github' ? 'block' : 'none';
+  if (notesCard) notesCard.style.display = loaded ? 'block' : 'none';
+}
+
 function renderResults() {
+  updateCandidateCards();
   const list = document.getElementById('resultsList');
   const empty = document.getElementById('resultsEmpty');
 
@@ -2074,17 +2424,16 @@ function renderResults() {
       var noteHtml = d.note ? '<div class="dim-note">'+escapeHtml(d.note)+'</div>' : '';
       return '<div class="dim-row">'
         +'<div class="dim-label">'+escapeHtml(d.label||'')+weightLabel+'</div>'
-        +'<div class="dim-bar-wrap"><div class="dim-bar dim-bar-'+dimTier+'" data-pct="'+pct+'"></div></div>'
-        +'<div class="dim-score score-tier-'+(pct>=70?'high':pct>=45?'med':'low')+'">'+pct+'</div>'
+        +'<span class="relevance-badge relevance-'+tierClassOf(pct)+' dim-tier">'+tierLabel(pct)+'</span>'
         +'</div>'+noteHtml;
     }).join('');
 
     var scoreExpNote = (s.dimensions && s.dimensions.some(function(d){return d.weight;}))
-      ? 'Score is a calculated weighted average across your defined ICP dimensions. Each dimension is scored 0-100 and multiplied by its assigned weight.'
-      : 'Score is a holistic AI judgment across ICP dimensions. Define weighted dimensions in role settings for a fully transparent, consistent score.';
+      ? 'Each criterion is assessed against the profile and weighted by your role settings, then combined into one overall label.'
+      : 'The overall label is an AI judgment across the role criteria. Add weighted criteria in role settings for a more consistent result.';
 
     html += '<div style="font-size:10px;color:var(--text-muted);padding:6px 8px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;margin-bottom:8px;line-height:1.5;">'
-      + '&#9432; AI-assisted assessment based on LinkedIn profile data only. Human review and further assessment required before making decisions.'
+      + '&#9432; AI-assisted assessment based on LinkedIn profile data only. Human review and further assessment required before making decisions.' + (s.model ? ' Model: ' + escapeHtml(s.model) + '.' : '')
       + '</div>'
       + '<div class="result-card candidate-card">'
       + '<div class="candidate-card-header">'
@@ -2093,16 +2442,15 @@ function renderResults() {
       + '<div class="source-tag-row"><span class="source-tag">' + escapeHtml(sourceLabel) + '</span></div>'
       + '</div>'
       + '<div class="candidate-score-wrap">'
-      + '<div class="candidate-score score-tier-' + tierClass + '">' + s.score + '<span class="score-denom">/100</span></div>'
-      + '<span class="relevance-badge relevance-' + tierClass + '">' + escapeHtml(s.tier) + '</span>'
-      + '<div class="score-info-btn" title="How is this scored?">?</div>'
+      + '<span class="relevance-badge relevance-' + tierClass + ' overall-tier">' + escapeHtml(s.tier) + '</span>'
+      + '<div class="score-info-btn" title="How is this assessed?">?</div>'
       + '</div></div>'
       + '<div class="score-explanation" id="scoreExplanation" style="display:none;">'
-      + '<div class="score-exp-title">How this score works</div>'
+      + '<div class="score-exp-title">How this assessment works</div>'
       + '<div class="score-exp-body">'
-      + '<div class="score-exp-row"><span class="score-exp-range score-tier-high">70-100</span><span class="score-exp-label">Strong</span></div>'
-      + '<div class="score-exp-row"><span class="score-exp-range score-tier-med">45-69</span><span class="score-exp-label">Potential</span></div>'
-      + '<div class="score-exp-row"><span class="score-exp-range score-tier-low">0-44</span><span class="score-exp-label">Weak</span></div>'
+      + '<div class="score-exp-row"><span class="score-exp-range score-tier-high">Strong</span><span class="score-exp-label">Clear evidence against most role criteria</span></div>'
+      + '<div class="score-exp-row"><span class="score-exp-range score-tier-med">Potential</span><span class="score-exp-label">Some criteria evidenced, gaps worth exploring</span></div>'
+      + '<div class="score-exp-row"><span class="score-exp-range score-tier-low">Weak</span><span class="score-exp-label">Little evidence against the role criteria</span></div>'
       + '<div class="score-exp-divider"></div>'
       + '<div class="score-exp-note">' + scoreExpNote + '</div>'
       + '</div></div>'
@@ -2188,15 +2536,15 @@ function renderResults() {
     copyBtn.addEventListener('click', () => {
       const s = candidateScore;
       if (!s) return;
-      const dimLines = (s.dimensions || []).map(d => `  ${d.label}: ${d.score}/100${d.note ? ' — ' + d.note : ''}`);
+      const dimLines = (s.dimensions || []).map(d => `  ${d.label}: ${tierLabel(d.score || 0)}${d.note ? ' — ' + d.note : ''}`);
       const rfLines = (s.redFlags || []).filter(x => x?.trim()).map(x => `! ${x}`);
       const text = [
         `Candidate: ${currentCandidate.name}`,
         currentCandidate.url ? `Profile: ${currentCandidate.url}` : '',
-        `Score: ${s.score}/100 (${s.tier})`,
+        `Assessment: ${s.tier}`,
         `${s.headline}`,
         '',
-        dimLines.length ? 'ICP Dimensions:' : '', ...dimLines,
+        dimLines.length ? 'Role criteria:' : '', ...dimLines,
         '',
         'Strengths:', ...(s.strengths || []).map(x => `+ ${x}`),
         ...((s.explore || []).length ? ['', 'Worth Exploring:', ...(s.explore || []).map(x => `? ${x}`)] : []),
@@ -2268,12 +2616,12 @@ function renderRoles() {
         pendingDimensions = [...role.dimensions];
         renderDimensionsEditor();
         document.getElementById('dimensionsEditor').style.display = 'block';
-        document.getElementById('generateDimsBtn').textContent = '⚡ Regenerate Dimensions';
+        document.getElementById('generateDimsBtn').textContent = '⚡ Regenerate Role Criteria';
       } else {
         pendingDimensions = [];
         document.getElementById('dimensionsEditor').style.display = 'none';
         document.getElementById('dimensionsList').innerHTML = '';
-        document.getElementById('generateDimsBtn').textContent = '⚡ Generate Scoring Dimensions';
+        document.getElementById('generateDimsBtn').textContent = '⚡ Generate Role Criteria';
       }
       document.getElementById('saveRoleBtn').textContent = 'Update Role';
       document.getElementById('addRoleForm').style.display = 'block';
@@ -2454,7 +2802,7 @@ Return ONLY a raw JSON array, no markdown, no code fences:
 ]`;
 
   try {
-    const text = await callAI(apiKey, prompt, 0, MODEL_WRITE);
+    const text = await callAI(apiKey, prompt, 0);
     const clean = text.replace(/\`\`\`json|\`\`\`/g, '').trim();
     const parsed = JSON.parse(clean);
     if (!Array.isArray(parsed) || parsed.length === 0) throw new Error('Invalid response');
@@ -2473,7 +2821,7 @@ Return ONLY a raw JSON array, no markdown, no code fences:
   } catch(e) {
     showStatus('Could not generate dimensions. Try again.');
   }
-  btn.disabled = false; btn.textContent = '⚡ Regenerate Dimensions';
+  btn.disabled = false; btn.textContent = '⚡ Regenerate Role Criteria';
 }
 
 function renderDimensionsEditor() {
@@ -2557,38 +2905,29 @@ function saveRole() {
   });
 }
 
-function resetRecruiterDetailsNote() {
-  var lbl = document.getElementById('recruiterDetailsLabel');
-  var note = document.getElementById('recruiterDetailsNote');
-  if (lbl) { lbl.textContent = 'Required for outreach'; lbl.style.color = 'var(--low)'; }
-  if (note) { note.textContent = '⚠ Required. The extension will not run scoring or generate outreach without these fields filled in.'; note.style.color = 'var(--low)'; }
+function markSettingsUnsaved() {
+  const el = document.getElementById('settingsSaveStatus');
+  if (el) { el.textContent = 'Unsaved changes'; el.className = 'settings-save-status unsaved'; }
 }
 
+// One quiet status per section: shown only when something is missing, or briefly after saving
 function updateSettingsConfirmationUI(apiKey, rTitle, rCompany) {
   var apiKeyNote = document.getElementById('apiKeySavedNote');
   if (apiKeyNote) {
-    if (apiKey) {
-      apiKeyNote.textContent = '✓ API key saved.';
-      apiKeyNote.style.color = 'var(--accent)';
-    } else {
-      apiKeyNote.textContent = '⚠ Save your API key before completing other settings.';
-      apiKeyNote.style.color = '#ef4444';
-    }
+    apiKeyNote.textContent = apiKey ? '' : 'Paste your API key, then Save settings.';
+    apiKeyNote.style.color = 'var(--med)';
   }
   var lbl = document.getElementById('recruiterDetailsLabel');
-  var note = document.getElementById('recruiterDetailsNote');
-  if (rTitle && rCompany) {
-    if (lbl) { lbl.textContent = '✓ Recruiter Details Added'; lbl.style.color = 'var(--accent)'; }
-    if (note) { note.textContent = '✓ Recruiter Details Added'; note.style.color = 'var(--accent)'; }
-  } else {
-    if (lbl) { lbl.textContent = 'Required for outreach'; lbl.style.color = 'var(--low)'; }
-    if (note) { note.textContent = '⚠ Required. The extension will not run scoring or generate outreach without these fields filled in.'; note.style.color = 'var(--low)'; }
-  }
+  if (lbl) lbl.style.display = (rTitle && rCompany) ? 'none' : 'inline';
 }
-
 function saveSettings() {
   var apiKey = document.getElementById('apiKeyInput').value.trim();
   aiProvider = document.getElementById('providerSelect').value;
+  const chosenModel = document.getElementById('modelSelect').value || 'auto';
+  modelState.choice[aiProvider] = chosenModel;
+  // Choosing a model again gives it another try
+  if (modelState.unavailable[aiProvider]) delete modelState.unavailable[aiProvider][chosenModel];
+  document.getElementById('modelNotice').style.display = 'none';
   toneSample = document.getElementById('toneSampleInput').value.trim();
   recruiterRoleTitle = document.getElementById('recruiterRoleTitleInput').value.trim();
   recruiterCompanyName = document.getElementById('recruiterCompanyNameInput').value.trim();
@@ -2596,37 +2935,121 @@ function saveSettings() {
   if (newGithubToken) {
     githubToken = newGithubToken;
   }
-  chrome.storage.local.set({ apiKey, aiProvider, githubToken: newGithubToken || githubToken, roles, activeRoleId, toneSample, recruiterRoleTitle, recruiterCompanyName }, function() {
-    showStatus('Settings saved.');
+  chrome.storage.local.set({ apiKey, aiProvider, modelState, githubToken: newGithubToken || githubToken, roles, activeRoleId, toneSample, recruiterRoleTitle, recruiterCompanyName }, function() {
     updateSettingsConfirmationUI(apiKey, recruiterRoleTitle, recruiterCompanyName);
+    updateRoleBar();
+    const el = document.getElementById('settingsSaveStatus');
+    if (el) { el.textContent = '✓ Settings saved'; el.className = 'settings-save-status saved'; }
+    // GitHub mode may be waiting on a token
+    chrome.tabs.query({ active: true, currentWindow: true }).then(function(t) { showGitHubTabState(t[0] && t[0].url); }).catch(function() {});
   });
 }
 
+// The role bar is a switcher: pick the role to score against without opening Settings
+function isSetupComplete() {
+  const key = (document.getElementById('apiKeyInput')?.value || '').trim();
+  return !!(key && recruiterRoleTitle && recruiterCompanyName && roles.length);
+}
+
+// Until setup is done, the bar is a single "Set up" prompt that opens Settings at the top
+function openSetup() {
+  switchTab('settings');
+  const content = document.querySelector('.content');
+  if (content) content.scrollTop = 0;
+  const key = document.getElementById('apiKeyInput');
+  if (key && !key.value.trim()) key.focus();
+}
+
 function updateRoleBar() {
-  const role = roles.find(r => r.id === activeRoleId);
   const bar = document.getElementById('roleBar');
-  if (role) {
-    bar.textContent = `Scoring against: ${role.name}`;
-    bar.className = 'role-bar';
-  } else {
-    bar.textContent = 'No active role — go to Settings';
-    bar.className = 'role-bar warning';
+  if (!isSetupComplete()) {
+    bar.className = 'role-bar setup';
+    bar.innerHTML = '<button class="role-setup-btn" id="setupBtn" type="button">Set up Sourcing Copilot →</button>';
+    document.getElementById('setupBtn').addEventListener('click', openSetup);
+    return;
   }
+  if (!roles.some(r => r.id === activeRoleId)) {
+    activeRoleId = roles[0].id;
+    chrome.storage.local.set({ activeRoleId });
+  }
+  bar.className = 'role-bar';
+  bar.innerHTML = '<span class="role-bar-label">Role</span>'
+    + '<select class="role-switch" id="roleSwitch" aria-label="Role to assess against">'
+    + roles.map(r => '<option value="' + escapeHtml(r.id) + '"' + (r.id === activeRoleId ? ' selected' : '') + '>' + escapeHtml(r.name) + '</option>').join('')
+    + '<option value="__new">+ New role…</option></select>';
+  document.getElementById('roleSwitch').addEventListener('change', function(e) {
+    if (e.target.value === '__new') { e.target.value = activeRoleId; openNewRoleForm(); return; }
+    activeRoleId = e.target.value;
+    chrome.storage.local.set({ activeRoleId });
+    renderRoles();
+    updateRoleBar();
+  });
+}
+
+function openNewRoleForm() {
+  switchTab('settings');
+  const btn = document.getElementById('addRoleBtn');
+  if (btn && document.getElementById('addRoleForm').style.display === 'none') btn.click();
+  const input = document.getElementById('roleNameInput');
+  if (input) input.focus();
 }
 
 // --- Helpers ---
 function switchTab(tabName) {
+  // Shortlist now lives inside the Saved (history) tab
+  if (tabName === 'compare') {
+    switchTab('history');
+    showSavedSection('shortlist');
+    return;
+  }
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tabName));
   document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + tabName));
+  const gear = document.getElementById('settingsTabBtn');
+  if (gear) gear.classList.toggle('active', tabName === 'settings');
   const metaEl = document.getElementById('candidateMeta');
   if (metaEl && !currentCandidate.name) {
-    metaEl.textContent = tabName === 'github'
-      ? 'Open a GitHub profile to begin'
-      : 'Open a LinkedIn profile to begin';
+    metaEl.textContent = 'Open a LinkedIn or GitHub profile to begin';
   }
 }
-function showError(msg) { const el = document.getElementById('scanError'); el.textContent = msg; el.style.display = 'block'; }
-function hideError() { document.getElementById('scanError').style.display = 'none'; }
+// Turns technical failures into plain messages that say what to do next
+function friendlyError(msg) {
+  const m = String(msg || '');
+  const names = { gemini: 'Gemini', openai: 'OpenAI', anthropic: 'Anthropic', mistral: 'Mistral' };
+  const provider = names[aiProvider] || 'your AI provider';
+  if (/message port closed|Receiving end does not exist|Could not establish connection|Cannot access contents|Cannot access a chrome|cannot be scripted/i.test(m))
+    return 'Couldn\'t read this page. Open a LinkedIn profile in this tab (refresh it if it\'s already open), then try again.';
+  if (/API key not valid|invalid.{0,10}api.?key|incorrect api key|invalid x-api-key|authentication_error|\b401\b|Unauthorized/i.test(m) && !/GitHub/i.test(m))
+    return `${provider} didn't accept your API key. Check it in Settings.`;
+  if (/insufficient_quota|billing|credit balance|payment required|\b402\b/i.test(m))
+    return `Your ${provider} account is out of credit or needs billing set up.`;
+  if (/rate limit|\b429\b|resource has been exhausted|too many requests/i.test(m) && !/GitHub/i.test(m))
+    return /Free tier|Experiment plan|Paid tiers/i.test(m) ? m.replace(/^[^:]*failed: /i, '') : `${provider} rate limit reached. Wait a minute, then try again.`;
+  if (/\b50[0-4]\b|overloaded|unavailable|internal error/i.test(m))
+    return `${provider} is busy or down right now. Try again in a minute.`;
+  if (/Failed to fetch|NetworkError|ERR_INTERNET|network/i.test(m))
+    return `Couldn't reach ${provider}. Check your internet connection and try again.`;
+  return m;
+}
+
+function addSettingsButton(el, onClick) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'link-btn error-action';
+  btn.textContent = 'Open Settings →';
+  btn.addEventListener('click', onClick);
+  el.appendChild(document.createElement('br'));
+  el.appendChild(btn);
+}
+
+// Messages that point to Settings get a button that opens it
+function showError(msg) {
+  const el = document.getElementById('scanError');
+  const text = friendlyError(msg);
+  el.textContent = text;
+  if (/Settings/.test(text)) addSettingsButton(el, function() { hideError(); openSetup(); });
+  el.style.display = 'block';
+}
+function hideError() { document.getElementById('modelNotice').style.display = 'none'; document.getElementById('scanError').style.display = 'none'; }
 function showStatus(msg) { const el = document.getElementById('statusMsg'); el.textContent = msg; setTimeout(() => { el.textContent = ''; }, 2500); }
 function escapeHtml(str) {
   if (!str) return '';
@@ -2636,7 +3059,7 @@ function escapeHtml(str) {
 // --- Mode toggle ---
 
 function ensureInmailGreeting(body) {
-  var firstName = (currentCandidate.name || 'there').split(' ')[0];
+  var firstName = getFirstName(currentCandidate.name) || 'there';
   var greeting = 'Hi ' + firstName + ',';
   var cleanBody = (body || '').trim();
   cleanBody = cleanBody.replace(/^(Hi|Hello|Hey)[^\n]*,\s*/i, '');
@@ -2699,7 +3122,7 @@ async function reviseOutreach() {
     + (format === 'inmail' ? '\n\nReturn ONLY a raw JSON object: {"subject": "...", "body": "..."}' : '\n\nReturn ONLY the revised message text — no explanation, no labels.');
 
   try {
-    var text = await callAI(apiKey, prompt, 0.2, MODEL_WRITE);
+    var text = await callAI(apiKey, prompt, 0.2);
     if (format === 'inmail') {
       var clean = text.replace(/\x60\x60\x60json|\x60\x60\x60/g, '').trim();
       var parsed = JSON.parse(clean);
@@ -2751,13 +3174,13 @@ function updateOutreachCard() {
 
 async function generateOutreach() {
   if (!candidateScore) {
-    showError('Score the candidate first — outreach quality is significantly better when anchored to scorecard evidence.');
+    showError('Scan the candidate first — outreach is much better when anchored to the scan evidence.');
     return;
   }
   var apiKey = document.getElementById('apiKeyInput').value.trim();
   if (!apiKey) { showError('Add your API key in Settings first.'); return; }
   var activeRole = roles.find(function(r) { return r.id === activeRoleId; });
-  if (!activeRole) { showError('No active role selected.'); return; }
+  if (!activeRole) { showError('Add a role in Settings first.'); return; }
 
   var format = document.getElementById('outreachFormat').value;
   var btn = document.getElementById('generateOutreachBtn');
@@ -2816,7 +3239,7 @@ async function generateOutreach() {
     anchorNote = candidateScore.strengths[0];
   }
 
-  var firstName = (currentCandidate.name || '').split(' ')[0] || '';
+  var firstName = getFirstName(currentCandidate.name);
   var formatInstruction;
   if (format === 'connection') {
     formatInstruction = 'Write a LinkedIn CONNECTION REQUEST NOTE from a single recruiter. Use "I", never "we".'
@@ -2889,7 +3312,7 @@ async function generateOutreach() {
     + '\n\n' + (format === 'inmail' ? 'Return ONLY a raw JSON object — no markdown, no code fences: {"subject": "...", "body": ""}. Body must NOT include the greeting line.' : 'Return ONLY the message text — no explanation, no labels, no quotes.');
 
   try {
-    var text = await callAI(apiKey, prompt, 0.2, MODEL_WRITE);
+    var text = await callAI(apiKey, prompt, 0.2);
     if (format === 'inmail') {
       var clean = text.replace(/\x60\x60\x60json|\x60\x60\x60/g, '').trim();
       var parsed = JSON.parse(clean);

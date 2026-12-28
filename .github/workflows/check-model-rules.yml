@@ -1,0 +1,14 @@
+name: Check model rules
+on:
+  push:
+    paths: ['model-rules.json', 'sidepanel.js', 'tools/check-model-rules.mjs']
+  pull_request:
+    paths: ['model-rules.json', 'sidepanel.js', 'tools/check-model-rules.mjs']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tools/check-model-rules.mjs

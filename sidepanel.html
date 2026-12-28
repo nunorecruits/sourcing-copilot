@@ -110,6 +110,7 @@
       transition: all 0.15s;
     }
     .btn-icon:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-light); }
+    .btn-icon.active { border-color: var(--accent); color: var(--accent); background: var(--accent-light); }
 
     /* ── CANDIDATE BAR ── */
     .candidate-bar {
@@ -155,7 +156,6 @@
     }
     .filter-pill.active { background: var(--accent); color: #fff; border-color: var(--accent); }
     .filter-pill:hover:not(.active) { border-color: var(--accent); color: var(--accent); }
-    }
 
     /* ── ROLE BAR ── */
     .role-bar {
@@ -168,13 +168,16 @@
       display: flex; align-items: center; gap: 6px;
       flex-shrink: 0;
     }
-    .role-bar::before { content: '▸ '; }
-    .role-bar.warning {
-      background: var(--low-bg);
-      border-bottom-color: rgba(220,38,38,0.15);
-      color: var(--low);
+    .role-bar-label { color: var(--text-muted); font-weight: 500; }
+    .role-switch {
+      flex: 1; min-width: 0; border: none; background: transparent; color: var(--accent);
+      font-size: 11px; font-weight: 700; cursor: pointer; padding: 2px 0; outline: none;
+      text-overflow: ellipsis;
     }
-    .role-bar.warning::before { content: '⚠ '; }
+    .role-switch:focus-visible { outline: 2px solid var(--accent-glow); border-radius: 4px; }
+    .role-bar.setup { background: var(--med-bg); border-bottom-color: rgba(217,119,6,0.2); }
+    .role-setup-btn { background: none; border: none; color: var(--med); font-size: 11px; font-weight: 700; cursor: pointer; padding: 0; }
+    .role-setup-btn:hover { text-decoration: underline; }
 
     /* ── TABS ── */
     .tabs {
@@ -700,6 +703,7 @@
       font-family: var(--sans); font-weight: 500;
     }
     .divider { height: 1px; background: var(--border); margin: 12px 0; }
+    .model-notice { font-size: 11px; line-height: 1.5; color: var(--text-muted); background: var(--accent-light); border: 1px solid var(--border); border-radius: var(--radius); padding: 7px 10px; margin: 7px 0 10px; }
     .error-msg {
       font-size: 11px; color: var(--low);
       padding: 7px 10px;
@@ -1140,6 +1144,36 @@
       letter-spacing: 0.3px;
     }
     .github-copy-all-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+    .link-btn { background: none; border: none; color: var(--accent); font-size: 11px; font-weight: 600; cursor: pointer; padding: 0; }
+    .history-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; background: var(--surface2); border-radius: 8px; margin-bottom: 10px; }
+    .history-switch-btn { border: none; background: transparent; padding: 7px 6px; border-radius: 6px; font-size: 11px; font-weight: 600; color: var(--text-muted); cursor: pointer; }
+    .history-switch-btn.active { background: var(--surface); color: var(--accent); box-shadow: var(--shadow-sm); }
+    .history-switch-count { font-weight: 500; color: var(--text-dim); margin-left: 2px; }
+    .scan-main-btn { padding: 12px; font-size: 13px; }
+    .scan-companies-btn { padding: 10px; font-size: 12px; margin-top: 8px; }
+    .scan-companies-btn:disabled { opacity: 0.6; cursor: default; }
+    .scan-hint { font-size: 11px; color: var(--text-dim); text-align: center; margin-top: 6px; }
+    .scan-or { display: flex; align-items: center; gap: 8px; margin: 18px 0 10px; font-size: 10px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.6px; }
+    .scan-or::before, .scan-or::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+    .cand-card { margin-top: 8px; padding: 12px; }
+    .cand-card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .cand-card-title { font-size: 10px; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.8px; }
+    .cand-card .notes-area { margin-top: 0; }
+    .error-action { margin-top: 6px; color: inherit; text-decoration: underline; }
+    .dim-tier { font-size: 9px; padding: 2px 7px; margin-left: auto; flex-shrink: 0; }
+    .dim-row .dim-label { flex: 1; width: auto; }
+    .overall-tier { font-size: 12px; padding: 5px 12px; }
+    .settings-saved-note { font-size: 11px; color: var(--accent); margin-top: 6px; font-weight: 500; }
+    .settings-saved-note:empty { display: none; }
+    .settings-req { color: var(--med); font-size: 9px; font-weight: 600; margin-left: 4px; text-transform: none; letter-spacing: 0; }
+    .settings-req-quiet { color: var(--text-dim); font-size: 9px; font-weight: 400; margin-left: 4px; text-transform: none; letter-spacing: 0; }
+    .settings-help { font-size: 10px; color: var(--text-dim); margin: -2px 0 6px; line-height: 1.5; }
+    .settings-section-title { font-size: 13px; font-weight: 700; color: var(--text); margin: 2px 0 10px; }
+    .settings-save-bar { position: sticky; bottom: -14px; background: var(--bg); padding: 10px 0 12px; margin-top: 8px; border-top: 1px solid var(--border); z-index: 2; }
+    .settings-save-status { font-size: 11px; font-weight: 600; margin-top: 6px; text-align: center; min-height: 14px; }
+    .settings-save-status.saved { color: var(--accent); }
+    .settings-save-status.unsaved { color: var(--med); }
   </style>
 </head>
 <body>
@@ -1158,199 +1192,162 @@
   <div class="candidate-bar">
     <div>
       <div class="candidate-name" id="candidateName">No profile loaded</div>
-      <div class="candidate-meta" id="candidateMeta">Open a LinkedIn profile to begin</div>
+      <div class="candidate-meta" id="candidateMeta">Open a LinkedIn or GitHub profile to begin</div>
     </div>
     <span class="auto-badge" id="autoBadge" style="display:none;">AUTO</span>
   </div>
 
-  <div class="role-bar warning" id="roleBar">No active role — go to Settings</div>
+  <div class="role-bar setup" id="roleBar"></div>
 
   <div class="tabs">
     <div class="tab active" data-tab="scan">Scan</div>
-    <div class="tab" data-tab="github">GitHub</div>
     <div class="tab" data-tab="results">Results <span id="resultsCount"></span></div>
-    <div class="tab" data-tab="history">History</div>
-    <div class="tab" data-tab="compare">Shortlist</div>
-    <div class="tab" data-tab="settings">Settings</div>
+    <div class="tab" data-tab="history">Saved</div>
   </div>
 
   <div class="content">
+    <div id="scanError" class="error-msg" style="display:none;margin-bottom:10px;"></div>
+    <div id="modelNotice" class="model-notice" role="status" style="display:none;"></div>
 
     <!-- SCAN -->
     <div class="panel active" id="panel-scan">
 
       <!-- LinkedIn mode -->
       <div id="linkedinMode">
-        <div class="scan-option-card">
-          <div class="scan-option-head">
-            <div class="scan-option-title">Option 1 · Live LinkedIn scan</div>
-            <div class="scan-inline-badge">Fastest</div>
-          </div>
-          <div class="scan-option-note">Quick score from the live page. Assessment may be limited to the profile content visible on screen at one time.</div>
-          <div class="scan-option-actions">
-            <button class="btn-primary" id="scoreProfileBtn">▸ Score Full Profile</button>
-            <button class="btn-primary btn-score" id="scanBtn">◎ Scan Companies</button>
-          </div>
+        <button class="btn-primary scan-main-btn" id="scoreProfileBtn">▸ Scan profile</button>
+        <button class="btn-secondary scan-companies-btn" id="scanCompaniesBtn" type="button">◎ Scan companies</button>
+        <div class="scan-hint">Scans the LinkedIn profile open in this tab.</div>
+        <div class="scan-or"><span>or for better results</span></div>
+        <div class="pdf-dropzone" id="pdfDropzone" tabindex="0" role="button" aria-label="Drop LinkedIn PDF here or click to upload">
+          <div class="pdf-dropzone-title">Drop a LinkedIn PDF</div>
+          <div class="pdf-dropzone-sub">or click to choose a file</div>
+        </div>
+        <input type="file" id="pdfInput" accept="application/pdf" style="display:none;" />
+        <div id="pdfFileName" class="pdf-file-name"></div>
+      </div>
+
+      <!-- GitHub mode: shown automatically on GitHub profile pages -->
+      <div id="githubMode" style="display:none;">
+
+        <!-- Permanent scan button -- always visible -->
+        <div style="padding:0 0 10px;">
+          <button class="btn-primary" id="githubScanBtn">⌥ Scan GitHub Profile</button>
+          <div id="githubError" class="error-msg" style="display:none;margin-top:8px;"></div>
         </div>
 
-        <div class="scan-option-card">
-          <div class="scan-option-head">
-            <div class="scan-option-title">Option 2 · Upload LinkedIn PDF</div>
-            <div class="scan-inline-badge">Recommended</div>
-          </div>
-          <div class="scan-option-note">More complete assessment from a LinkedIn profile PDF export. Captures fuller work history for scoring and company analysis. Works with OpenAI and Gemini.</div>
-          <div class="scan-option-actions">
-            <div class="pdf-dropzone" id="pdfDropzone" tabindex="0" role="button" aria-label="Drop LinkedIn PDF here or click to upload">
-              <div class="pdf-dropzone-title">Drag and drop LinkedIn PDF</div>
-              <div class="pdf-dropzone-sub">or click to choose a file</div>
+        <!-- First-run: no token saved yet -->
+        <div id="githubSetup" style="display:none;">
+          <div style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:12px 14px;">
+            <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:6px;">GitHub token required</div>
+            <div style="font-size:11px;color:var(--text-muted);line-height:1.6;">
+              To scan GitHub profiles, add a GitHub Personal Access Token in <strong>Settings</strong>.<br><br>
+              Go to <a href="https://github.com/settings/tokens/new" target="_blank" style="color:var(--accent);">github.com/settings/tokens</a>, click <strong>Generate new token (classic)</strong>, leave all scope boxes unticked, generate, then paste it into the GitHub token field.
             </div>
-            <input type="file" id="pdfInput" accept="application/pdf" style="display:none;" />
-            <div id="pdfFileName" class="pdf-file-name"></div>
+            <button class="btn-secondary" id="githubGoToSettingsBtn" style="margin-top:10px;width:100%;">Add GitHub token →</button>
           </div>
         </div>
 
-        <div id="detectedSection" style="display:none;">
-          <div class="section-label">Detected</div>
-          <div class="company-tags" id="companyTags"></div>
-          <button class="btn-primary" id="analyseBtn" style="margin-top:8px;">⌖ Analyse Companies</button>
+        <!-- Placeholder: not on a GitHub profile -->
+        <div id="githubPlaceholder" class="empty-state">
+          <div class="empty-icon">⌥</div>
+          <div class="empty-title">No GitHub profile open</div>
+          <div class="empty-desc">Navigate to a GitHub user profile<br>to run a Technical Analysis.</div>
         </div>
 
-        <div class="section-label">Add Manual</div>
-        <div class="input-row">
-          <input type="text" class="input" id="manualInput" placeholder="Salesforce, UiPath..." />
-          <button class="btn-add" id="addManualBtn">Add</button>
-        </div>
-
-        <button class="btn-secondary" id="clearBtn" style="display:none;">Clear All</button>
-        <div id="scanError" class="error-msg" style="display:none;"></div>
-
-        <div class="section-label">Notes</div>
-        <textarea class="notes-area" id="notesArea" placeholder="Your read on this candidate..."></textarea>
-        <div class="notes-saved" id="notesSaved"></div>
-      </div>
-
-
-
-    </div>
-
-    <!-- GITHUB -->
-    <div class="panel" id="panel-github">
-
-      <!-- Permanent scan button -- always visible -->
-      <div style="padding:0 0 10px;">
-        <button class="btn-primary" id="githubScanBtn">⌥ Scan GitHub Profile</button>
-        <div id="githubError" class="error-msg" style="display:none;margin-top:8px;"></div>
-      </div>
-
-      <!-- First-run: no token saved yet -->
-      <div id="githubSetup" style="display:none;">
-        <div style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:12px 14px;">
-          <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:6px;">GitHub token required</div>
-          <div style="font-size:11px;color:var(--text-muted);line-height:1.6;">
-            To scan GitHub profiles, add your GitHub Personal Access Token in <strong>Settings</strong>.<br><br>
-            Go to <a href="https://github.com/settings/tokens/new" target="_blank" style="color:var(--accent);">github.com/settings/tokens</a>, click <strong>Generate new token (classic)</strong>, leave all scope boxes unticked, generate, copy and paste into the GitHub Token field in Settings.
-          </div>
-          <button class="btn-secondary" id="githubGoToSettingsBtn" style="margin-top:10px;width:100%;">Go to Settings →</button>
-        </div>
-      </div>
-
-      <!-- Placeholder: not on a GitHub profile -->
-      <div id="githubPlaceholder" class="empty-state">
-        <div class="empty-icon">⌥</div>
-        <div class="empty-title">No GitHub profile open</div>
-        <div class="empty-desc">Navigate to a GitHub user profile<br>to run a Technical Analysis.</div>
-      </div>
-
-      <!-- Loading state -->
-      <div id="githubLoading" style="display:none;">
-        <div class="loading-state" style="display:flex;">
-          <div class="loading-spinner"></div>
-          <div>
-            <div class="loading-text" id="githubLoadingText">Fetching repos...</div>
-            <div class="loading-company" id="githubLoadingName"></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Results card -->
-      <div id="githubResults" style="display:none;">
-
-        <div class="github-header">
-          <div class="github-candidate-name" id="githubCandidateName"></div>
-          <div class="github-candidate-meta" id="githubCandidateMeta"></div>
-          <div id="githubVisibilityTier" class="github-tier-badge"></div>
-        </div>
-
-        <div class="github-section">
-          <div class="github-section-header">
-            <div class="section-label">Contact & Location</div>
-            <button class="github-copy-btn" id="copyContactBtn">Copy</button>
-          </div>
-          <div id="githubContact" class="github-contact-grid"></div>
-        </div>
-
-        <div class="github-section">
-          <div class="github-section-header">
-            <div class="section-label">Languages</div>
-            <button class="github-copy-btn" id="copyLanguagesBtn">Copy</button>
-          </div>
-          <div id="githubLanguages" class="github-lang-bars"></div>
-        </div>
-
-        <div class="github-section">
-          <div class="github-section-header">
-            <div class="section-label">Notable Projects</div>
-            <button class="github-copy-btn" id="copyProjectsBtn">Copy</button>
-          </div>
-          <div id="githubProjects"></div>
-        </div>
-
-        <div class="github-section">
-          <div class="github-section-header">
-            <div class="section-label">Technical Summary</div>
-            <button class="github-copy-btn" id="copySummaryBtn">Copy</button>
-          </div>
-          <div id="githubSummary" class="github-summary-text"></div>
-        </div>
-
-        <div class="github-section">
-          <div class="github-section-header">
-            <div class="section-label">Outreach Hook</div>
-            <button class="github-copy-btn" id="copyHookBtn">Copy</button>
-          </div>
-          <div id="githubOutreachHook" class="github-outreach-box"></div>
-        </div>
-
-        <div class="github-section" id="githubFitSection" style="display:none;">
-          <div class="github-section-header">
+        <!-- Loading state -->
+        <div id="githubLoading" style="display:none;">
+          <div class="loading-state" style="display:flex;">
+            <div class="loading-spinner"></div>
             <div>
-              <div class="section-label">Suitability Fit Signal</div>
-              <div id="githubFitRoleName" style="font-size:10px;color:var(--text-dim);margin-top:1px;"></div>
+              <div class="loading-text" id="githubLoadingText">Fetching repos...</div>
+              <div class="loading-company" id="githubLoadingName"></div>
             </div>
-            <button class="github-copy-btn" id="copyFitBtn">Copy</button>
           </div>
-          <div id="githubFitTier" class="github-fit-tier"></div>
-          <div id="githubFitReasons" class="github-fit-reasons"></div>
-          <div class="github-fit-caveat">ⓘ AI-assisted assessment based on public GitHub data only. Human review and further assessment required before making decisions.</div>
         </div>
 
-        <div id="githubFitNoRole" style="display:none;padding:8px 0;">
-          <div style="font-size:11px;color:var(--text-dim);font-style:italic;">No active role selected — go to Settings to enable Suitability Fit Signal.</div>
+        <!-- Results card -->
+        <div id="githubResults" style="display:none;">
+
+          <div class="github-header">
+            <div class="github-candidate-name" id="githubCandidateName"></div>
+            <div class="github-candidate-meta" id="githubCandidateMeta"></div>
+            <div id="githubVisibilityTier" class="github-tier-badge"></div>
+          </div>
+
+          <div class="github-section">
+            <div class="github-section-header">
+              <div class="section-label">Contact & Location</div>
+              <button class="github-copy-btn" id="copyContactBtn">Copy</button>
+            </div>
+            <div id="githubContact" class="github-contact-grid"></div>
+          </div>
+
+          <div class="github-section">
+            <div class="github-section-header">
+              <div class="section-label">Languages</div>
+              <button class="github-copy-btn" id="copyLanguagesBtn">Copy</button>
+            </div>
+            <div id="githubLanguages" class="github-lang-bars"></div>
+          </div>
+
+          <div class="github-section">
+            <div class="github-section-header">
+              <div class="section-label">Notable Projects</div>
+              <button class="github-copy-btn" id="copyProjectsBtn">Copy</button>
+            </div>
+            <div id="githubProjects"></div>
+          </div>
+
+          <div class="github-section">
+            <div class="github-section-header">
+              <div class="section-label">Technical Summary</div>
+              <button class="github-copy-btn" id="copySummaryBtn">Copy</button>
+            </div>
+            <div id="githubSummary" class="github-summary-text"></div>
+          </div>
+
+          <div class="github-section">
+            <div class="github-section-header">
+              <div class="section-label">Outreach Hook</div>
+              <button class="github-copy-btn" id="copyHookBtn">Copy</button>
+            </div>
+            <div id="githubOutreachHook" class="github-outreach-box"></div>
+          </div>
+
+          <div class="github-section" id="githubFitSection" style="display:none;">
+            <div class="github-section-header">
+              <div>
+                <div class="section-label">Suitability Fit Signal</div>
+                <div id="githubFitRoleName" style="font-size:10px;color:var(--text-dim);margin-top:1px;"></div>
+              </div>
+              <button class="github-copy-btn" id="copyFitBtn">Copy</button>
+            </div>
+            <div id="githubFitTier" class="github-fit-tier"></div>
+            <div id="githubFitReasons" class="github-fit-reasons"></div>
+            <div class="github-fit-caveat">ⓘ AI-assisted assessment based on public GitHub data only. Human review and further assessment required before making decisions.<span id="githubModelUsed"></span></div>
+          </div>
+
+          <div id="githubFitNoRole" style="display:none;padding:8px 0;">
+            <div style="font-size:11px;color:var(--text-dim);font-style:italic;">No active role selected — go to Settings to enable Suitability Fit Signal.</div>
+          </div>
+
+          <button class="github-copy-all-btn" id="copyAllGithubBtn">⎘ Copy All</button>
+          <button class="btn-secondary" id="githubRescanBtn" style="margin-top:8px;">↻ Re-scan Profile</button>
+
         </div>
-
-        <button class="github-copy-all-btn" id="copyAllGithubBtn">⎘ Copy All</button>
-        <button class="btn-secondary" id="githubRescanBtn" style="margin-top:8px;">↻ Re-scan Profile</button>
-
       </div>
 
+
+
     </div>
+
 
     <!-- RESULTS -->
     <div class="panel" id="panel-results">
       <div id="resultsEmpty" class="empty-state">
         <div class="empty-icon">◈</div>
         <div class="empty-title">No results yet</div>
-        <div class="empty-desc">Score the profile or scan companies<br>to see analysis here.</div>
+        <div class="empty-desc">Scan a profile on the Scan tab<br>to see the assessment here.</div>
       </div>
       <div id="loadingState" class="loading-state" style="display:none;">
         <div class="spinner"></div>
@@ -1358,6 +1355,21 @@
         <div class="loading-sub" id="loadingCompanyName"></div>
       </div>
       <div class="results-list" id="resultsList"></div>
+      <div class="result-card cand-card" id="companiesCard" style="display:none;">
+        <div class="cand-card-head">
+          <div class="cand-card-title">Companies</div>
+          <button class="link-btn" id="scanBtn" type="button">Find on page</button>
+        </div>
+        <div id="detectedSection" style="display:none;">
+          <div class="company-tags" id="companyTags"></div>
+        </div>
+        <div class="input-row" style="margin-top:8px;">
+          <input type="text" class="input" id="manualInput" placeholder="Add a company" />
+          <button class="btn-add" id="addManualBtn">Add</button>
+        </div>
+        <button class="btn-primary" id="analyseBtn" style="margin-top:8px;">⌖ Analyse companies</button>
+        <button class="link-btn" id="clearBtn" type="button" style="display:none;margin-top:8px;">Clear companies</button>
+      </div>
 
       <!-- Outreach card -->
       <div id="outreachCard" style="display:none;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px;margin-top:8px;">
@@ -1371,7 +1383,7 @@
             <button id="generateOutreachBtn" style="background:transparent;border:1px solid var(--accent);color:var(--accent);border-radius:4px;font-size:10px;padding:3px 8px;cursor:pointer;font-family:var(--sans);font-weight:600;">Generate</button>
           </div>
         </div>
-        <div id="outreachEmpty" style="font-size:11px;color:var(--text-dim);text-align:center;padding:10px 0;">Score a candidate first, then generate a personalised outreach message.</div>
+        <div id="outreachEmpty" style="font-size:11px;color:var(--text-dim);text-align:center;padding:10px 0;">Scan a candidate first, then generate a personalised outreach message.</div>
         <div id="outreachContent" style="display:none;">
           <div style="font-size:10px;color:var(--text-muted);padding:6px 8px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;margin-bottom:8px;line-height:1.5;">
             &#9998; AI-generated draft — review and adjust for accuracy before sending.
@@ -1408,59 +1420,64 @@
           </div>
         </div>
       </div>
+      <div class="result-card cand-card" id="notesCard" style="display:none;">
+        <div class="cand-card-head">
+          <div class="cand-card-title">Notes</div>
+          <div class="notes-saved" id="notesSaved"></div>
+        </div>
+        <textarea class="notes-area" id="notesArea" placeholder="Your read on this candidate..."></textarea>
+      </div>
     </div>
 
     <!-- ASK -->
 
-    <div class="panel" id="panel-compare">
-      <div class="section-header">
-        <div class="section-title">Candidate shortlist</div>
-        <div class="section-subtitle">Review saved candidates by role, compare scores quickly, and export the data when needed.</div>
-      </div>
-      <div class="filter-bar" id="compareFilterBar" style="display:none;">
-        <button class="filter-pill active" data-filter="all">All</button>
-        <button class="filter-pill" data-filter="linkedin">LinkedIn</button>
-        <button class="filter-pill" data-filter="github">GitHub</button>
-      </div>
-      <div class="compare-helper">
-        <div class="compare-helper-title">How to use the shortlist</div>
-        <div class="compare-helper-text">Open a role to review its saved candidates. Each candidate stays ranked from highest to lowest score, and you can expand any profile for notes, dimensions, and recommendation detail.</div>
-      </div>
-      <div class="compare-toolbar">
-        <button class="btn-secondary" id="downloadAllCsvBtn" style="margin-top:0;flex:1;">Download full CSV</button>
-      </div>
-      <div class="empty-state" id="compareEmpty">
-        <div class="empty-icon">≋</div>
-        <div>No scored candidates yet.</div>
-        <div style="font-size:11px;color:var(--text-dim);margin-top:4px;">Score candidates and they’ll appear here grouped by role.</div>
-      </div>
-      <div id="compareGroups"></div>
-    </div>
-
     <!-- HISTORY -->
     <div class="panel" id="panel-history">
-      <div class="filter-bar" id="historyFilterBar" style="display:none;">
-        <button class="filter-pill active" data-filter="all">All</button>
-        <button class="filter-pill" data-filter="linkedin">LinkedIn</button>
-        <button class="filter-pill" data-filter="github">GitHub</button>
+      <div class="history-switch" id="historySwitch">
+        <button class="history-switch-btn active" type="button" data-section="scans">Scans <span class="history-switch-count" id="historyScansCount"></span></button>
+        <button class="history-switch-btn" type="button" data-section="shortlist">Shortlist</button>
       </div>
-      <div id="historyEmpty" class="empty-state">
-        <div class="empty-icon">◷</div>
-        <div class="empty-title">No history yet</div>
-        <div class="empty-desc">Scored profiles appear here<br>for comparison across candidates.</div>
+      <div id="historyScansSection">
+        <div class="filter-bar" id="historyFilterBar" style="display:none;">
+          <button class="filter-pill active" data-filter="all">All</button>
+          <button class="filter-pill" data-filter="linkedin">LinkedIn</button>
+          <button class="filter-pill" data-filter="github">GitHub</button>
+        </div>
+        <div id="historyEmpty" class="empty-state">
+          <div class="empty-icon">◷</div>
+          <div class="empty-title">No history yet</div>
+          <div class="empty-desc">Scanned profiles appear here<br>for comparison across candidates.</div>
+        </div>
+        <div id="historyList"></div>
       </div>
-      <div id="historyList"></div>
+      <div id="historyShortlistSection" style="display:none;">
+        <div class="filter-bar" id="compareFilterBar" style="display:none;">
+          <button class="filter-pill active" data-filter="all">All</button>
+          <button class="filter-pill" data-filter="linkedin">LinkedIn</button>
+          <button class="filter-pill" data-filter="github">GitHub</button>
+        </div>
+        <div class="compare-toolbar">
+          <button class="btn-secondary" id="downloadAllCsvBtn" style="margin-top:0;flex:1;">Download full CSV</button>
+        </div>
+        <div class="empty-state" id="compareEmpty">
+          <div class="empty-icon">≋</div>
+          <div>No scanned candidates yet.</div>
+          <div style="font-size:11px;color:var(--text-dim);margin-top:4px;">Scan candidates and they’ll appear here grouped by role.</div>
+        </div>
+        <div id="compareGroups"></div>
+      </div>
     </div>
 
     <!-- SETTINGS -->
     <div class="panel" id="panel-settings">
+      <div class="settings-section-title">Setup</div>
       <div class="settings-group">
-        <div class="settings-label">AI Provider</div>
+        <div class="settings-label">AI provider</div>
         <select class="settings-input" id="providerSelect">
           <option value="gemini">Google Gemini (free tier available)</option>
-          <option value="openai">OpenAI GPT-5.4 mini</option>
-          <option value="anthropic">Anthropic Claude Haiku 4.5</option>
-          <option value="mistral">Mistral Medium</option>
+          <option value="openai">OpenAI</option>
+          <option value="anthropic">Anthropic Claude</option>
+          <option value="mistral">Mistral</option>
         </select>
       </div>
       <div class="settings-group">
@@ -1484,26 +1501,41 @@
             Free Experiment plan is rate-limited (~1 request/second). Check its data terms before scoring real profiles.
           </span>
         </div>
-        <div style="margin-top:8px;">
-          <button class="save-btn" id="saveApiKeyBtn">Save API Key</button>
-          <div id="apiKeySavedNote" style="font-size:11px;color:#ef4444;margin-top:5px;font-weight:500;">⚠ Save your API key before completing other settings.</div>
-        </div>
+        <div id="apiKeySavedNote" class="settings-saved-note"></div>
       </div>
-
-      <div class="divider"></div>
-
       <div class="settings-group">
-        <div class="settings-label">GitHub Token <span style="font-size:9px;opacity:0.6;font-weight:400;">(required for GitHub profile scanning)</span></div>
+        <div class="settings-label">Model</div>
+        <select class="settings-input" id="modelSelect"><option value="auto">Auto (recommended)</option></select>
+        <div class="settings-help" id="modelNote" style="margin:5px 0 0;font-size:11px;"></div>
+      </div>
+      <div class="divider"></div>
+      <div class="settings-group">
+        <div class="settings-label">GitHub token <span class="settings-req-quiet">optional, for GitHub profiles</span></div>
         <input type="password" class="settings-input" id="githubTokenInput" placeholder="ghp_xxxxxxxxxxxxxxxxxxxx" />
         <div style="font-size:9px;color:var(--text-dim);margin-top:3px;line-height:1.5;">
           Raises GitHub API limit from 60 to 5,000 req/hour. Generate a free token at <a href="https://github.com/settings/tokens/new" target="_blank" style="color:var(--accent);">github.com/settings/tokens</a> — leave all scope boxes unticked, click Generate, copy and paste here.
         </div>
       </div>
-
       <div class="divider"></div>
-
       <div class="settings-group">
-        <div class="settings-label">Role / ICP Profiles</div>
+        <div class="settings-label">Your details <span id="recruiterDetailsLabel" class="settings-req">Required for scans and outreach</span></div>
+        <input type="text" class="settings-input" id="recruiterRoleTitleInput" placeholder="Your role title, e.g. Lead TA Partner" style="margin-bottom:6px;" />
+        <input type="text" class="settings-input" id="recruiterCompanyNameInput" placeholder="Hiring company name, e.g. Google" />
+        <div id="recruiterDetailsNote" style="display:none;"></div>
+      </div>
+      <div class="divider"></div>
+      <div class="settings-group">
+        <div class="settings-label">Outreach tone sample <span class="settings-req-quiet">optional</span></div>
+        <div class="settings-help">Paste a message you sent that got a reply. Drafts will copy your style.</div>
+        <textarea class="settings-input" id="toneSampleInput" style="min-height:60px;" placeholder="Paste a short, direct message you've sent that got a response — 3-5 sentences max. The more natural and conversational it sounds, the better the output."></textarea>
+        
+      </div>
+      <div class="settings-save-bar">
+        <button class="save-btn" id="saveSettingsBtn" type="button">Save settings</button>
+        <div class="settings-save-status" id="settingsSaveStatus"></div>
+      </div>
+      <div class="settings-section-title" style="margin-top:22px;">Roles</div>
+      <div class="settings-group">
         <div id="rolesList"></div>
         <button class="btn-secondary" id="addRoleBtn" style="margin-top:4px;">+ New Role</button>
       </div>
@@ -1532,9 +1564,9 @@
           <div id="jdError" style="font-size:10px;color:var(--low);margin-top:4px;display:none;"></div>
         </div>
         <textarea class="settings-input" id="roleIcpInput" placeholder="ICP criteria:&#10;- B2B SaaS, 50-5000 employees&#10;- Enterprise or mid-market&#10;- Sales-led GTM"></textarea>
-        <button class="gen-dim-btn" id="generateDimsBtn" type="button">&#9889; Generate Scoring Dimensions</button>
+        <button class="gen-dim-btn" id="generateDimsBtn" type="button">&#9889; Generate Role Criteria</button>
         <div id="dimensionsEditor" style="display:none;margin-top:8px;">
-          <label style="font-size:9px;color:var(--text-dim);font-weight:500;text-transform:uppercase;letter-spacing:0.6px;font-family:var(--mono);display:block;margin-bottom:6px;">Scoring Dimensions <span style="opacity:0.5;">(weights must total 100%)</span></label>
+          <label style="font-size:9px;color:var(--text-dim);font-weight:500;text-transform:uppercase;letter-spacing:0.6px;font-family:var(--mono);display:block;margin-bottom:6px;">Role Criteria <span style="opacity:0.5;">(weights must total 100%)</span></label>
           <div id="dimensionsList"></div>
           <div id="weightTotal" style="font-size:9px;font-family:var(--mono);margin-top:4px;text-align:right;"></div>
         </div>
@@ -1548,31 +1580,13 @@
           <div style="font-size:9px;color:var(--text-dim);margin-top:3px;">2-3 sentences in your own words. Used as the foundation for paragraph 2 of every InMail for this role.</div>
         </div>
         <div style="margin-top:6px;">
-          <label style="font-size:9px;color:var(--text-dim);font-weight:500;text-transform:uppercase;letter-spacing:0.6px;font-family:var(--mono);">Direct Competitors <span style="opacity:0.5;">(optional — used in scoring)</span></label>
+          <label style="font-size:9px;color:var(--text-dim);font-weight:500;text-transform:uppercase;letter-spacing:0.6px;font-family:var(--mono);">Direct Competitors <span style="opacity:0.5;">(optional — used in assessments)</span></label>
           <input type="text" class="settings-input" id="roleCompetitorsInput" style="margin-top:4px;" placeholder="Who are the hiring company's competitors? e.g. Competitor A, Competitor B, Competitor C" />
-          <div style="font-size:9px;color:var(--text-dim);margin-top:3px;">Comma-separated list of direct competitors for the hiring company. Used to assess competitor experience during scoring.</div>
+          <div style="font-size:9px;color:var(--text-dim);margin-top:3px;">Comma-separated list of direct competitors for the hiring company. Used to assess competitor experience.</div>
         </div>
         <button class="save-btn" id="saveRoleBtn">Save Role</button>
       </div>
 
-      <div class="divider"></div>
-      <div class="settings-group">
-        <div class="settings-label">Recruiter Details <span id="recruiterDetailsLabel" style="color:var(--low);font-size:9px;font-weight:400;">Required for outreach</span></div>
-        <input type="text" class="settings-input" id="recruiterRoleTitleInput" placeholder="Your role title, e.g. Lead TA Partner" style="margin-bottom:6px;" />
-        <input type="text" class="settings-input" id="recruiterCompanyNameInput" placeholder="Hiring company name, e.g. Google" />
-        <div id="recruiterDetailsNote" style="font-size:10px;color:var(--low);margin-top:5px;line-height:1.5;font-weight:500;">&#9888; Required. The extension will not run scoring or generate outreach without these fields filled in.</div>
-      </div>
-      <div class="divider"></div>
-      <div class="settings-group">
-        <div class="settings-label">Outreach Tone Sample <span style="font-size:9px;opacity:0.5;font-weight:400;">(optional)</span></div>
-        <div style="font-size:11px;color:var(--text-muted);line-height:1.6;padding:10px 12px;background:var(--accent-light);border:1px solid rgba(13,148,136,0.15);border-radius:8px;margin-bottom:8px;">
-          &#9432; Adding a tone sample is the single biggest lever for outreach quality. Paste a short, direct message you've sent that got a response — the AI will mirror your voice and style across all drafts.
-        </div>
-        <textarea class="settings-input" id="toneSampleInput" style="min-height:60px;" placeholder="Paste a short, direct message you've sent that got a response — 3-5 sentences max. The more natural and conversational it sounds, the better the output."></textarea>
-        <div style="font-size:9px;color:var(--text-dim);margin-top:3px;">Leave blank to use default tone. For best results, use an InMail or connection request you've personally written — not a template.</div>
-      </div>
-      <div class="divider"></div>
-      <button class="save-btn" id="saveSettingsBtn">Save Settings</button>
       <div class="status-msg" id="statusMsg"></div>
     </div>
 

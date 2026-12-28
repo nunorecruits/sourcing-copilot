@@ -37,7 +37,8 @@
       } catch(e) {}
     }
     // Title fallback — works for both standard and Recruiter tab titles
-    const titleMatch = document.title.match(/^([^|·\-]+)/);
+    // Strip LinkedIn's unread count prefix, e.g. "(3) Jane Doe | LinkedIn"
+    const titleMatch = document.title.replace(/^\s*\(\d+\+?\)\s*/, '').match(/^([^|·\-]+)/);
     if (titleMatch) {
       const t = titleMatch[1].trim();
       if (t && t.length > 1 && t.length < 80

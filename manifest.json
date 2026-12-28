@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Sourcing Copilot",
-  "version": "3.0.8",
-  "description": "Score LinkedIn & GitHub profiles against your ICP. Weighted scoring, outreach drafting & company analysis. All inside your browser.",
+  "version": "3.2.0",
+  "description": "Scan LinkedIn & GitHub profiles against your ICP: Strong, Potential or Weak fit, outreach drafts & company analysis, in-browser.",
   "permissions": [
     "activeTab",
     "scripting",
