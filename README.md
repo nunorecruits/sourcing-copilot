@@ -35,7 +35,7 @@ Or load unpacked from source — see [Development setup](#development-setup) bel
 
 ### 2. Get an API key
 
-**Gemini (recommended — free tier available):**
+**Gemini (recommended):**
 1. Go to [aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey)
 2. Sign in and click **Create API key**
 3. Copy the key (starts with `AIza...`)

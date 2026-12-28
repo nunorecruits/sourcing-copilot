@@ -737,8 +737,7 @@ function readAiResponse(provider, data) {
 function aiErrorMessage(provider, status, err, hasPdf) {
   const detail = err.error?.message || err.message || JSON.stringify(err);
   if (status === 429 && provider === 'gemini') {
-    return hasPdf ? 'Gemini rate limit reached. Paid tiers work best for PDF analysis.'
-      : 'Free tier rate limit reached. Enable billing at aistudio.google.com to continue.';
+    return 'Gemini rate limit reached. Wait a minute and try again, or check your limits at aistudio.google.com.';
   }
   if (status === 429 && provider === 'mistral') {
     return 'Mistral rate limit reached. The free Experiment plan allows ~1 request/second — wait a moment or upgrade to Scale at console.mistral.ai.';
@@ -3023,7 +3022,7 @@ function friendlyError(msg) {
   if (/insufficient_quota|billing|credit balance|payment required|\b402\b/i.test(m))
     return `Your ${provider} account is out of credit or needs billing set up.`;
   if (/rate limit|\b429\b|resource has been exhausted|too many requests/i.test(m) && !/GitHub/i.test(m))
-    return /Free tier|Experiment plan|Paid tiers/i.test(m) ? m.replace(/^[^:]*failed: /i, '') : `${provider} rate limit reached. Wait a minute, then try again.`;
+    return /Experiment plan|aistudio\.google\.com/i.test(m) ? m.replace(/^[^:]*failed: /i, '') : `${provider} rate limit reached. Wait a minute, then try again.`;
   if (/\b50[0-4]\b|overloaded|unavailable|internal error/i.test(m))
     return `${provider} is busy or down right now. Try again in a minute.`;
   if (/Failed to fetch|NetworkError|ERR_INTERNET|network/i.test(m))
